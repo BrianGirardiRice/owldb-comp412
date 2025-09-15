@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/http_server"
 )
 
 func main() {
@@ -17,6 +19,7 @@ func main() {
 	var err error
 
 	// Your code goes here.
+	http_server.New()
 
 	// DO NOT IGNORE THIS COMMENT!
 	// The following code should go last and remain unchanged. Note that you
