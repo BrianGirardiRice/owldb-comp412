@@ -6,8 +6,13 @@ type Collection struct {
 	Children map[string]*Document // Each document is uniquely named
 }
 
-func NewCollection(path string) Collection {
-	return Collection{path, make(map[string]*Document)}
+// Collection constructor
+func NewCollection(path string) *Collection {
+	collect := &Collection{
+		Path:     path,
+		Children: make(map[string]*Document),
+	}
+	return collect
 }
 
 func (c *Collection) ListAllInCollection() []Document {
