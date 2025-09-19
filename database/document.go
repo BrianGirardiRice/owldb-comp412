@@ -1,4 +1,11 @@
 package database
+import (
+	"encoding/json"
+	"net/http"
+	"log/slog"
+	"strings"
+)
+
 
 type RootDocument struct {
 	//mtx sync.Mutex
@@ -38,4 +45,58 @@ func (d *Document) SetSchemaField(field string, value interface{}) {
 // Creates an empty collection with the specified name
 func (d *Document) CreateCollection(name string) {
 	d.Children[name] = NewCollection(d.Path + "/" + name)
+}
+
+// HTTP handler: returns all documents in all collections as JSON
+func (root *RootDocument) GetAllDocuments(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json")
+
+	allDocs := []Document{}
+	for _, coll := range root.Children {
+		for _, doc := range coll.Children {
+			allDocs = append(allDocs, *doc)
+		}
+	}
+
+	encoded, err := json.Marshal(allDocs)
+	if err != nil {
+		slog.Error("GetAllDocuments: error marshaling documents", "error", err)
+		http.Error(w, `"internal server error"`, http.StatusInternalServerError)
+		return
+	}
+
+	slog.Info("GetAllDocuments: success")
+	w.WriteHeader(http.StatusOK)
+	w.Write(encoded)
+}
+
+
+func (rd *RootDocument) GetDocument(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	trimmed_path := strings.Trim(path, "/")
+	parts := strings.Split(trimmed_path, "/")
+	if len(parts) < 3 || parts[1] == "" || parts[2] == "" {
+		http.Error(w, "Tried to traverse empty path.", http.StatusBadRequest)
+		return
+	}
+	coll, coll_exists := rd.Children[parts[1]]
+	if !coll_exists {
+		http.Error(w, "Collection not found: "+parts[1], http.StatusNotFound)
+		return
+	}
+	documentPath := strings.Join(parts[1:], "/")
+	doc := coll.GetDocumentInCollection(documentPath)
+	if doc == nil {
+		http.Error(w, "Document not found: "+documentPath, http.StatusNotFound)
+		return
+	}
+	marshalled, err := json.Marshal(doc)
+	if err != nil {
+		http.Error(w, "Error marshalling document: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	w.Write(marshalled)
 }
