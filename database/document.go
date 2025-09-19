@@ -1,11 +1,11 @@
 package database
+
 import (
 	"encoding/json"
-	"net/http"
 	"log/slog"
+	"net/http"
 	"strings"
 )
-
 
 type RootDocument struct {
 	//mtx sync.Mutex
@@ -47,16 +47,27 @@ func (d *Document) CreateCollection(name string) {
 	d.Children[name] = NewCollection(d.Path + "/" + name)
 }
 
-// HTTP handler: returns all documents in all collections as JSON
 func (root *RootDocument) GetAllDocuments(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 
+	path := r.URL.Path
+	trimmed_path := strings.Trim(path, "/")
+	parts := strings.Split(trimmed_path, "/")
+	if len(parts) < 2 || parts[1] == "" {
+		http.Error(w, "No child collection specified in path.", http.StatusBadRequest)
+		return
+	}
+	childName := parts[1]
+	coll, ok := root.Children[childName]
+	if !ok {
+		http.Error(w, "Child collection not found.", http.StatusNotFound)
+		return
+	}
+
 	allDocs := []Document{}
-	for _, coll := range root.Children {
-		for _, doc := range coll.Children {
-			allDocs = append(allDocs, *doc)
-		}
+	for _, doc := range coll.Children {
+		allDocs = append(allDocs, *doc)
 	}
 
 	encoded, err := json.Marshal(allDocs)
@@ -70,7 +81,6 @@ func (root *RootDocument) GetAllDocuments(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusOK)
 	w.Write(encoded)
 }
-
 
 func (rd *RootDocument) GetDocument(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
