@@ -29,7 +29,6 @@ func (c *Collection) ListAllInCollection() []Document {
 
 
 
-
 //You have the path of the document you want to find in a database
 func (c *Collection) GetDocumentInCollection(documentPath string) *Document{
     //split the document's path
