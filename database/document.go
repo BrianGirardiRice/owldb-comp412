@@ -104,9 +104,15 @@ func (rd *RootDocument) GetDocument(w http.ResponseWriter, r *http.Request) {
 	}
 
 	documentPath := strings.Join(parts[2:], "/")
-	document, err := TraversePath(database, documentPath)
+	doc, err := TraversePath(database, documentPath)
 	if err != nil {
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
+		return
+	}
+
+	document, ok := doc.(*Document)
+	if !ok {
+		http.Error(w, "Error: path does not lead to a valid document.", http.StatusBadRequest)
 		return
 	}
 
@@ -120,6 +126,8 @@ func (rd *RootDocument) GetDocument(w http.ResponseWriter, r *http.Request) {
 	w.Write(marshalled)
 	w.Header().Set("Content-Type", "application/json")
 }
+
+
 
 //Creates a new database with the name provided in the URL
 func (root *RootDocument) CreateDatabase(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +152,68 @@ func (root *RootDocument) CreateDatabase(w http.ResponseWriter, r *http.Request)
 	root.Children[databaseName] = NewCollection(databaseName)
 
 	w.WriteHeader(http.StatusCreated)
-	
+
 	//Unsure if we should return a message or not
 	//w.Write([]byte(`{"message": "Database created successfully."}`))
+}
+
+
+
+//Uploads a new document to the specified database at the specified path
+func (root *RootDocument) UploadDocument(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json")
+
+	path := r.URL.Path
+	trimmed_path := strings.Trim(path, "/")
+	parts := strings.Split(trimmed_path, "/")
+	if len(parts) < 3 {
+		http.Error(w, "No document path specified in URL.", http.StatusBadRequest)
+		return
+	}
+	
+	databaseName := parts[1]
+	path_len := len(parts)
+	documentName := parts[path_len-1]
+	database, ok := root.Children[databaseName]
+	if !ok {
+		http.Error(w, "Database not found: "+databaseName, http.StatusNotFound)
+		return
+	}
+	
+	collectionPath := strings.Join(parts[2:path_len], "/")
+	coll, err := TraversePath(database, collectionPath)
+	if err != nil {
+		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
+		return
+	}
+
+	collection, ok := coll.(*Collection)
+	if !ok {
+		http.Error(w, "Error: path does not lead to a valid collection.", http.StatusBadRequest)
+		return
+	}
+
+
+
+	// Look into this
+	var doc Document
+	err = json.NewDecoder(r.Body).Decode(&doc)
+	if err != nil {
+		// handle error
+		return
+	}
+	// Add document to collection
+	collection.Children[documentName] = &doc 
+
+
+
+	// Or look into this
+	collection.Children[documentName] = &Document{
+		Path: collectionPath + "/" + documentName, 
+		Doc: nil, 
+		SchemaData: nil, 
+		Meta: nil, 
+		Children: make(map[string]*Collection)}
+	w.WriteHeader(http.StatusCreated)
 }
