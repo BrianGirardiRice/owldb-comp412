@@ -4,6 +4,7 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -19,7 +20,11 @@ func main() {
 	var err error
 
 	// Your code goes here.
-	http_server.New()
+	handler := http_server.New()
+	// DEBUG
+	port = 8002
+	server.Addr = fmt.Sprintf("%s%d", "localhost:", port)
+	server.Handler = handler
 
 	// DO NOT IGNORE THIS COMMENT!
 	// The following code should go last and remain unchanged. Note that you
