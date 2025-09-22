@@ -23,6 +23,8 @@ func newCollection(path string) *Collection {
 }
 
 func (c *Collection) ListAllInCollection() []*Document {
+	c.mtx.RLock()
+	defer c.mtx.RUnlock()
 	documents := make([]*Document, 0)
 	for _, doc := range c.children {
 		documents = append(documents, doc)
@@ -73,8 +75,7 @@ func (c *Collection) GetDocumentInCollection(documentPath string) *Document {
 
 			if i+1 < len(parts) {
 				nextCollectionName := parts[i+1]
-				// TODO: Change to method
-				nextCollection, ok := doc.children[nextCollectionName]
+				nextCollection, ok := doc.GetChildCollectionByName(nextCollectionName)
 				if !ok {
 					return nil
 				}

@@ -39,7 +39,7 @@ func (h *Handler) GetAllDocumentsFromCollection(w http.ResponseWriter, r *http.R
 	databaseName := parts[1]
 	db, ok := h.root.GetChildCollectionByName(databaseName)
 	if !ok {
-		http.Error(w, "Database does not exist", http.StatusNotFound)
+		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
 
@@ -125,13 +125,13 @@ func (h *Handler) CreateDatabase(w http.ResponseWriter, r *http.Request) {
 
 	//If database already exists, throw error
 	if _, exists := h.root.GetChildCollectionByName(databaseName); exists {
-		http.Error(w, "Database already exists.", http.StatusConflict)
+		http.Error(w, "unable to create database "+databaseName+": exists", http.StatusBadRequest)
 		return
 	}
 
-	createdCollection := h.root.CreateDatabaseCollection(databaseName)
+	h.root.CreateDatabaseCollection(databaseName)
 
-	response, err := json.Marshal(map[string]string{"uri": "/v1/" + createdCollection.GetPath()})
+	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName})
 	if err != nil {
 		http.Error(w, "Internal error.", http.StatusInternalServerError)
 	}
@@ -176,10 +176,6 @@ func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error: path does not lead to a valid collection.", http.StatusBadRequest)
 		return
 	}
-
-	// DEBUG
-	println(collection)
-	println(documentName)
 
 	bytes, err := io.ReadAll(r.Body)
 	if err != nil {

@@ -1,7 +1,6 @@
 package http_server
 
 import (
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
@@ -27,19 +26,19 @@ func New() http.Handler {
 	root := database.NewRootDocument()
 	h := NewHandler(root)
 
-	// DEBUG for testing
+	/*// DEBUG for testing
 	data := map[string]string{"bob": "yay"}
 	marshalled, _ := json.Marshal(data)
 
 	collection := root.CreateDatabaseCollection("a")
-	collection.UpsertDocument("b", marshalled)
+	collection.UpsertDocument("b", marshalled)*/
 
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("PUT /v1/{database}", h.CreateDatabase)
-	mux.HandleFunc("GET /v1/{database}", h.GetAllDocumentsFromCollection)
-	mux.HandleFunc("PUT /v1/{database}/{documentPath}", h.UploadDocument)
-	mux.HandleFunc("GET /v1/{database}/{documentName}", h.GetDocument)
+	mux.HandleFunc("GET /v1/{database}/", h.GetAllDocumentsFromCollection)
+	mux.HandleFunc("PUT /v1/{database}/{collectionPath}", h.UploadDocument)
+	mux.HandleFunc("GET /v1/{database}/{documentPath}", h.GetDocument)
 
 	// DEBUG
 	return mux
