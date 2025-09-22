@@ -131,7 +131,7 @@ func (h *Handler) CreateDatabase(w http.ResponseWriter, r *http.Request) {
 
 	createdCollection := h.root.CreateDatabaseCollection(databaseName)
 
-	response, err := json.Marshal(map[string]string{"uri": createdCollection.GetPath()})
+	response, err := json.Marshal(map[string]string{"uri": "/v1/" + createdCollection.GetPath()})
 	if err != nil {
 		http.Error(w, "Internal error.", http.StatusInternalServerError)
 	}
@@ -191,7 +191,7 @@ func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
 	// Upsert our document into the collection!
 	document := collection.UpsertDocument(documentName, bytes)
 
-	response, err := json.Marshal(map[string]string{"uri": document.GetPath()})
+	response, err := json.Marshal(map[string]string{"uri": "/v1/" + document.GetPath()})
 	if err != nil {
 		http.Error(w, "Internal error.", http.StatusInternalServerError)
 	}

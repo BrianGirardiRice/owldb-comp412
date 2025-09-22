@@ -3,6 +3,7 @@ package database
 import (
 	"encoding/json"
 	"sync"
+	"time"
 	//"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
 )
 
@@ -37,18 +38,41 @@ func NewRootDocument() *RootDocument {
 func (d *RootDocument) CreateDatabaseCollection(name string) *Collection {
 	d.mtx.Lock()
 	defer d.mtx.Unlock()
-	newCollection := newCollection(name)
+	newCollection := newCollection("") // Path is empty string for top-level databases.
 	d.children[name] = newCollection
 	return newCollection
+}
+
+type Meta struct {
+	createdBy      string
+	createdAt      int64
+	lastModifiedBy string
+	lastModifiedAt int64
+}
+
+func (m Meta) MarshalJSON() ([]byte, error) {
+	// Create a struct that has public fields solely for the sake of marshalling
+	type exportMeta struct {
+		CreatedBy      string `json:"createdBy"`
+		CreatedAt      int64  `json:"createdAt"`
+		LastModifiedBy string `json:"lastModifiedBy"`
+		LastModifiedAt int64  `json:"lastModifiedAt"`
+	}
+	return json.Marshal(exportMeta{
+		CreatedBy:      m.createdBy,
+		CreatedAt:      m.createdAt,
+		LastModifiedBy: m.lastModifiedBy,
+		LastModifiedAt: m.lastModifiedAt,
+	})
 }
 
 type Document struct {
 	BaseDocument
 
-	path       string
+	path       string                 // The path of a document begins with the "/" after the database
 	doc        []byte                 //Raw JSON bytes
 	schemaData map[string]interface{} //Map of schema fields to data
-	meta       map[string]string
+	meta       Meta
 }
 
 // Document constructor — supply JSON data
@@ -62,7 +86,12 @@ func NewDocument(path string, doc []byte) *Document {
 		doc:        doc,
 		schemaData: make(map[string]interface{}),
 		// TODO: Fill in default metadata
-		meta: make(map[string]string),
+		meta: Meta{
+			createdBy:      "",
+			createdAt:      time.Now().UnixMilli(),
+			lastModifiedBy: "",
+			lastModifiedAt: time.Now().UnixMilli(),
+		},
 	}
 	return res
 }
@@ -92,17 +121,22 @@ func (d *Document) MarshalJSON() ([]byte, error) {
 	d.mtx.RLock()
 	defer d.mtx.RUnlock()
 
+	metaBytes, err := d.meta.MarshalJSON()
+	if err != nil {
+		return nil, err
+	}
+
 	// d.doc is raw JSON bytes — use json.RawMessage to embed it as JSON
 	type exportDoc struct {
-		Path string            `json:"path"`
-		Doc  json.RawMessage   `json:"doc"`
-		Meta map[string]string `json:"meta"`
+		Path string          `json:"path"`
+		Doc  json.RawMessage `json:"doc"`
+		Meta json.RawMessage `json:"meta"`
 	}
 
 	ed := exportDoc{
 		Path: d.path,
 		Doc:  json.RawMessage(d.doc),
-		Meta: d.meta,
+		Meta: json.RawMessage(metaBytes),
 	}
 
 	return json.Marshal(ed)

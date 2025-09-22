@@ -21,8 +21,8 @@ func TraverseColl(coll *Collection, parts []string) (interface{}, error) {
 	if len(parts) == 0 { //Traversal is at target Collection
 		return coll, nil
 	}
-	doc, doc_exists := coll.children[parts[0]]
-	if !doc_exists {
+	doc, docExists := coll.GetChildByName(parts[0])
+	if !docExists {
 		return nil, errors.New("Document not found: " + parts[0])
 	}
 	return TraverseDoc(doc, parts[1:])
@@ -33,8 +33,8 @@ func TraverseDoc(doc *Document, parts []string) (interface{}, error) {
 	if len(parts) == 0 { //Traversal is at target Document
 		return doc, nil
 	}
-	coll, coll_exists := doc.children[parts[0]]
-	if !coll_exists {
+	coll, collExists := doc.GetChildCollectionByName(parts[0])
+	if !collExists {
 		return nil, errors.New("Collection not found: " + parts[0])
 	}
 	return TraverseColl(coll, parts[1:])
