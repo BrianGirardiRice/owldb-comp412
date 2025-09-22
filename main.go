@@ -4,6 +4,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -21,8 +22,21 @@ func main() {
 
 	// Your code goes here.
 	handler := http_server.New()
-	// DEBUG
-	port = 8002
+
+	portFlag := flag.Int("p", 3318, "Port to listen on (default 3318)")
+	schemaFlag := flag.String("s", "", "JSON schema file name")
+	tokenFlag := flag.String("t", "", "Token file name")
+
+	flag.Parse()
+
+	if *schemaFlag == "" {
+		slog.Error("Error: -s <JSON schema file name> is required")
+		os.Exit(2)
+	}
+
+	slog.Info("Flags", "port", *portFlag, "-s", *schemaFlag, "-t", *tokenFlag)
+
+	port = *portFlag
 	server.Addr = fmt.Sprintf("%s%d", "localhost:", port)
 	server.Handler = handler
 
