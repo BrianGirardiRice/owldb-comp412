@@ -40,18 +40,24 @@ func New() http.Handler {
 	mux.HandleFunc("GET /v1/{database}/", h.GetAllDocumentsFromCollection)
 	mux.HandleFunc("PUT /v1/{database}/{documentPath}", h.UploadDocument)
 	mux.HandleFunc("GET /v1/{database}/{documentPath}", h.GetDocument)
-	mux.HandleFunc("OPTIONS /v1/{any}", optionsHandler)
 
 	// DEBUG
-	return mux
+	return optionsMiddleware(mux)
 }
 
 // im looking thru the documentation to see if he specified after permissions for certain methods
 // okok
-func optionsHandler(w http.ResponseWriter, r *http.Request) {
-	w.Header().Add("Allow", "GET, POST, PUT, DELETE, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-	w.WriteHeader(http.StatusOK)
+func optionsMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions {
+			w.Header().Add("Allow", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
 }

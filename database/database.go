@@ -10,10 +10,13 @@ import (
 func TraversePath(root *Collection, path string) (interface{}, error) {
 	trimmed_path := strings.Trim(path, "/")
 	parts := strings.Split(trimmed_path, "/")
-	if len(parts) == 0 || parts[0] == "" {
-		return nil, errors.New("Tried to traverse empty path.")
+	//if len(parts) == 0 || parts[0] == "" {
+	//	return nil, errors.New("Tried to traverse empty path.")
+	//}
+	if path == "" {
+		parts = make([]string, 0)
 	}
-	return TraverseColl(root, parts[1:])
+	return TraverseColl(root, parts)
 }
 
 // Continues traversal by checking for the Desired Document in current Collection

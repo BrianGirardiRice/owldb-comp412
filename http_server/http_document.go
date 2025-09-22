@@ -70,6 +70,9 @@ func (h *Handler) GetAllDocumentsFromCollection(w http.ResponseWriter, r *http.R
 
 // Given a path, returns the document at that path from the root node
 func (h *Handler) GetDocument(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json")
+
 	path := r.URL.Path
 	trimmed_path := strings.Trim(path, "/")
 	parts := strings.Split(trimmed_path, "/")
@@ -164,13 +167,14 @@ func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	collectionPath := strings.Join(parts[2:path_len], "/")
+	pathPartsToCollection := parts[2 : path_len-1]
+	//var collection *database.Collection
+	collectionPath := strings.Join(pathPartsToCollection, "/")
 	coll, err := database.TraversePath(db, collectionPath)
 	if err != nil {
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
 	}
-
 	collection, ok := coll.(*database.Collection)
 	if !ok {
 		http.Error(w, "Error: path does not lead to a valid collection.", http.StatusBadRequest)
