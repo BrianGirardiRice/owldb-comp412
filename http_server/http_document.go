@@ -88,8 +88,7 @@ func (h *Handler) GetDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	documentPath := strings.Join(parts[2:], "/")
-	doc, err := database.TraversePath(db, documentPath)
+	doc, err := database.TraversePath(db, parts[2:])
 	if err != nil {
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
@@ -169,8 +168,7 @@ func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
 
 	pathPartsToCollection := parts[2 : path_len-1]
 	//var collection *database.Collection
-	collectionPath := strings.Join(pathPartsToCollection, "/")
-	coll, err := database.TraversePath(db, collectionPath)
+	coll, err := database.TraversePath(db, pathPartsToCollection)
 	if err != nil {
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return

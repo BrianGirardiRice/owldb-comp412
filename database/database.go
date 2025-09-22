@@ -2,21 +2,15 @@ package database
 
 import (
 	"errors"
-	"strings"
 )
 
 // Traverse path to find collection OR document. Returns a pointer.
 // KEY Note: Currently assumes root and first domain in path are same.
-func TraversePath(root *Collection, path string) (interface{}, error) {
-	trimmed_path := strings.Trim(path, "/")
-	parts := strings.Split(trimmed_path, "/")
+func TraversePath(root *Collection, path []string) (interface{}, error) {
 	//if len(parts) == 0 || parts[0] == "" {
 	//	return nil, errors.New("Tried to traverse empty path.")
 	//}
-	if path == "" {
-		parts = make([]string, 0)
-	}
-	return TraverseColl(root, parts)
+	return TraverseColl(root, path)
 }
 
 // Continues traversal by checking for the Desired Document in current Collection
