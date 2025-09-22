@@ -36,10 +36,10 @@ func New() http.Handler {
 
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("PUT /v1/{database}", root.CreateDatabase)
+	mux.HandleFunc("PUT /v1/{database}", h.CreateDatabase)
 	mux.HandleFunc("GET /v1/{database}", h.GetAllDocumentsFromCollection)
-	mux.HandleFunc("PUT /v1/{database}/{documentPath}", root.UploadDocument)
-	mux.HandleFunc("GET /v1/{database}/{documentName}", root.GetDocument)
+	mux.HandleFunc("PUT /v1/{database}/{documentPath}", h.UploadDocument)
+	mux.HandleFunc("GET /v1/{database}/{documentName}", h.GetDocument)
 
 	// DEBUG
 	return mux

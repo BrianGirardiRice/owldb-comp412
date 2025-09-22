@@ -37,15 +37,17 @@ func (c *Collection) GetChildByName(name string) (*Document, bool) {
 	return doc, ok
 }
 
-// UpsertDocument returns true if the item didn't already exist, false otherwise. Creates a new Document and
-// upserts it to the Collection it's called on.
-func (c *Collection) UpsertDocument(name string, doc []byte) bool {
+func (c *Collection) GetPath() string {
+	return c.path
+}
+
+// UpsertDocument creates a new Document from the byte array, and upserts it to the Collection its called on.
+func (c *Collection) UpsertDocument(name string, doc []byte) *Document {
 	c.mtx.Lock()
 	defer c.mtx.Unlock()
-	// ok is true if the key exists
-	_, ok := c.children[name]
-	c.children[name] = NewDocument(c.path+"/"+name, doc)
-	return ok
+	document := NewDocument(c.path+"/"+name, doc)
+	c.children[name] = document
+	return document
 }
 
 // GetDocumentInCollection gets a document you want to find in a collection by the relative path

@@ -2,6 +2,7 @@ package http_server
 
 import (
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -65,4 +66,135 @@ func (h *Handler) GetAllDocumentsFromCollection(w http.ResponseWriter, r *http.R
 	slog.Info("GetAllDocuments: success")
 	w.WriteHeader(http.StatusOK)
 	w.Write(encoded)
+}
+
+// Given a path, returns the document at that path from the root node
+func (h *Handler) GetDocument(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	trimmed_path := strings.Trim(path, "/")
+	parts := strings.Split(trimmed_path, "/")
+	if len(parts) < 3 {
+		http.Error(w, "Tried to traverse empty path.", http.StatusBadRequest)
+		return
+	}
+
+	databaseName := parts[1]
+	db, ok := h.root.GetChildCollectionByName(databaseName)
+	if !ok {
+		http.Error(w, "Database not found: "+databaseName, http.StatusNotFound)
+		return
+	}
+
+	documentPath := strings.Join(parts[2:], "/")
+	doc, err := database.TraversePath(db, documentPath)
+	if err != nil {
+		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
+		return
+	}
+
+	document, ok := doc.(*database.Document)
+	if !ok {
+		http.Error(w, "Error: path does not lead to a valid document.", http.StatusBadRequest)
+		return
+	}
+
+	marshalled, err := json.Marshal(document)
+	if err != nil {
+		http.Error(w, "Error marshalling document: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	w.Write(marshalled)
+	w.Header().Set("Content-Type", "application/json")
+}
+
+// Creates a new database with the name provided in the URL
+func (h *Handler) CreateDatabase(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json")
+
+	path := r.URL.Path
+	trimmed_path := strings.Trim(path, "/")
+	parts := strings.Split(trimmed_path, "/")
+	if len(parts) < 2 || parts[1] == "" {
+		http.Error(w, "No database name specified in path.", http.StatusBadRequest)
+		return
+	}
+	databaseName := parts[1]
+
+	//If database already exists, throw error
+	if _, exists := h.root.GetChildCollectionByName(databaseName); exists {
+		http.Error(w, "Database already exists.", http.StatusConflict)
+		return
+	}
+
+	createdCollection := h.root.CreateDatabaseCollection(databaseName)
+
+	response, err := json.Marshal(map[string]string{"uri": createdCollection.GetPath()})
+	if err != nil {
+		http.Error(w, "Internal error.", http.StatusInternalServerError)
+	}
+	w.WriteHeader(http.StatusCreated)
+	w.Write(response)
+
+	//Unsure if we should return a message or not
+	//w.Write([]byte(`{"message": "Database created successfully."}`))
+}
+
+// Uploads a new document to the specified database at the specified path
+func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json")
+
+	path := r.URL.Path
+	trimmed_path := strings.Trim(path, "/")
+	parts := strings.Split(trimmed_path, "/")
+	if len(parts) < 3 {
+		http.Error(w, "No document path specified in URL.", http.StatusBadRequest)
+		return
+	}
+
+	databaseName := parts[1]
+	path_len := len(parts)
+	documentName := parts[path_len-1]
+	db, ok := h.root.GetChildCollectionByName(databaseName)
+	if !ok {
+		http.Error(w, "Database not found: "+databaseName, http.StatusNotFound)
+		return
+	}
+
+	collectionPath := strings.Join(parts[2:path_len], "/")
+	coll, err := database.TraversePath(db, collectionPath)
+	if err != nil {
+		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
+		return
+	}
+
+	collection, ok := coll.(*database.Collection)
+	if !ok {
+		http.Error(w, "Error: path does not lead to a valid collection.", http.StatusBadRequest)
+		return
+	}
+
+	// DEBUG
+	println(collection)
+	println(documentName)
+
+	bytes, err := io.ReadAll(r.Body)
+	if err != nil {
+		// handle error
+		return
+	}
+
+	// TODO: We're going to want to check this against the schema
+	// Upsert our document into the collection!
+	document := collection.UpsertDocument(documentName, bytes)
+
+	response, err := json.Marshal(map[string]string{"uri": document.GetPath()})
+	if err != nil {
+		http.Error(w, "Internal error.", http.StatusInternalServerError)
+	}
+	w.WriteHeader(http.StatusCreated)
+	w.Write(response)
 }
