@@ -22,6 +22,7 @@ func New() http.Handler {
 	logger := slog.New(handler)
 	slog.SetDefault(logger)
 
+	// TODO: Should this go here? Or in main.go?
 	// Initialize root of OwlDB
 	root := database.NewRootDocument()
 	h := NewHandler(root)
