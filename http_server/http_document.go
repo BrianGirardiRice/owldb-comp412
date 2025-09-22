@@ -185,12 +185,16 @@ func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
 
 	// TODO: We're going to want to check this against the schema
 	// Upsert our document into the collection!
-	document := collection.UpsertDocument(documentName, bytes)
+	document, replaced := collection.UpsertDocument(documentName, bytes)
 
 	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + document.GetPath()})
 	if err != nil {
 		http.Error(w, "Internal error.", http.StatusInternalServerError)
 	}
-	w.WriteHeader(http.StatusCreated)
+	if replaced {
+		w.WriteHeader(http.StatusOK)
+	} else {
+		w.WriteHeader(http.StatusCreated)
+	}
 	w.Write(response)
 }
