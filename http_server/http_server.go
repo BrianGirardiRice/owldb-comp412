@@ -37,7 +37,7 @@ func New() http.Handler {
 
 	mux.HandleFunc("PUT /v1/{database}", h.CreateDatabase)
 	mux.HandleFunc("GET /v1/{database}/", h.GetAllDocumentsFromCollection)
-	mux.HandleFunc("PUT /v1/{database}/{collectionPath}", h.UploadDocument)
+	mux.HandleFunc("PUT /v1/{database}/{documentPath}", h.UploadDocument)
 	mux.HandleFunc("GET /v1/{database}/{documentPath}", h.GetDocument)
 
 	// DEBUG

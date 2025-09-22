@@ -160,7 +160,7 @@ func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
 	documentName := parts[path_len-1]
 	db, ok := h.root.GetChildCollectionByName(databaseName)
 	if !ok {
-		http.Error(w, "Database not found: "+databaseName, http.StatusNotFound)
+		http.Error(w, "containing collection/document does not exist", http.StatusNotFound)
 		return
 	}
 
@@ -187,7 +187,7 @@ func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
 	// Upsert our document into the collection!
 	document := collection.UpsertDocument(documentName, bytes)
 
-	response, err := json.Marshal(map[string]string{"uri": "/v1/" + document.GetPath()})
+	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + document.GetPath()})
 	if err != nil {
 		http.Error(w, "Internal error.", http.StatusInternalServerError)
 	}
