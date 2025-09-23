@@ -59,3 +59,61 @@ func TestCollection_UpsertDocument(t *testing.T) {
 		t.Error("Value is wrong")
 	}
 }
+
+func TestCollection_ListAllInCollection(t *testing.T) {
+    dbCollection := root.CreateDatabaseCollection("database")
+    if len(dbCollection.ListAllInCollection()) != 0 {
+        t.Error("Expected empty list in new collection")
+    }
+
+    data := map[string]interface{}{"key": "val"}
+    docBytes, _ := json.Marshal(data)
+    dbCollection.UpsertDocument("doc1", docBytes)
+
+    docs := dbCollection.ListAllInCollection()
+    if len(docs) != 1 {
+        t.Error("Expected list length 1 after upsert")
+    }
+}
+
+func TestCollection_GetChildByName(t *testing.T) {
+    dbCollection := root.CreateDatabaseCollection("database")
+    data := map[string]interface{}{"key": 123}
+    docBytes, _ := json.Marshal(data)
+    dbCollection.UpsertDocument("doc1", docBytes)
+
+    doc, ok := dbCollection.GetChildByName("doc1")
+    if !ok {
+        t.Error("Expected to find doc1")
+    }
+    if doc.GetPath() != "/doc1" {
+        t.Errorf("Wrong path, got %s", doc.GetPath())
+    }
+
+    _, ok = dbCollection.GetChildByName("nonexistent")
+    if ok {
+        t.Error("Did not expect to find nonexistent doc")
+    }
+}
+
+func TestCollection_GetPath(t *testing.T) {
+    dbCollection := root.CreateDatabaseCollection("database")
+    if dbCollection.GetPath() != "" {
+        t.Error("Top-level collection path should be empty string")
+    }
+}
+
+func TestCollection_UpsertDocument_ReplacedFlag(t *testing.T) {
+    dbCollection := root.CreateDatabaseCollection("database")
+    data1 := []byte(`{"a":1}`)
+    _, replaced := dbCollection.UpsertDocument("doc1", data1)
+    if replaced {
+        t.Error("First upsert of a document should not replace")
+    }
+
+    data2 := []byte(`{"a":2}`)
+    _, replaced = dbCollection.UpsertDocument("doc1", data2)
+    if !replaced {
+        t.Error("Second upsert of the same document should replace")
+    }
+}
