@@ -40,6 +40,8 @@ func New() http.Handler {
 	mux.HandleFunc("GET /v1/{database}/", h.GetAllDocumentsFromCollection)
 	mux.HandleFunc("PUT /v1/{database}/{documentPath}", h.UploadDocument)
 	mux.HandleFunc("GET /v1/{database}/{documentPath}", h.GetDocument)
+	//mux.HandleFunc("POST /auth", idk)
+	//mux.HandleFunc("DELETE /auth", idk)
 
 	// DEBUG
 	return optionsMiddleware(mux)
