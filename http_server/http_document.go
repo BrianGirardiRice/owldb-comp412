@@ -89,8 +89,7 @@ func (h *Handler) GetDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	documentPath := strings.Join(parts[2:], "/")
-	doc, err := database.TraversePath(db, documentPath)
+	doc, err := database.TraversePath(db, parts[2:])
 	if err != nil {
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
@@ -170,8 +169,7 @@ func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
 
 	pathPartsToCollection := parts[2 : path_len-1]
 	//var collection *database.Collection
-	collectionPath := strings.Join(pathPartsToCollection, "/")
-	coll, err := database.TraversePath(db, collectionPath)
+	coll, err := database.TraversePath(db, pathPartsToCollection)
 	if err != nil {
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
@@ -221,9 +219,10 @@ func (h *Handler) DeleteDocument(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parentPathParts := parts[2 : len(parts)-1]
-	collectionPath := strings.Join(parentPathParts, "/")
-	coll, err := database.TraversePath(db, collectionPath)
+	coll, err := database.TraversePath(db, parentPathParts)
 	if err != nil {
+		//QUESTION: Is there a better way to do this?
+		collectionPath := strings.Join(parentPathParts, "/")
 		slog.Error("TraversePath failed", "requested_path", collectionPath, "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
@@ -277,9 +276,9 @@ func (h *Handler) DeleteCollection(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parentPathParts := parts[2 : len(parts)-1]
-	parentPath := strings.Join(parentPathParts, "/")
-	doc, err := database.TraversePath(db, parentPath)
+	doc, err := database.TraversePath(db, parentPathParts)
 	if err != nil {
+		parentPath := strings.Join(parentPathParts, "/")
 		slog.Error("TraversePath failed", "requested_path", parentPath, "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
