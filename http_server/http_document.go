@@ -147,7 +147,7 @@ func (h *Handler) CreateDatabase(w http.ResponseWriter, r *http.Request) {
 }
 
 // Uploads a new document to the specified database at the specified path
-func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 
@@ -155,54 +155,123 @@ func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
 	trimmed_path := strings.Trim(path, "/")
 	parts := strings.Split(trimmed_path, "/")
 	if len(parts) < 3 {
-		http.Error(w, "No document path specified in URL.", http.StatusBadRequest)
+		http.Error(w, "No document/collection path specified in URL.", http.StatusBadRequest)
 		return
 	}
 
 	databaseName := parts[1]
 	path_len := len(parts)
-	documentName := parts[path_len-1]
+	fileName := parts[path_len-1]
 	db, ok := h.root.GetChildCollectionByName(databaseName)
 	if !ok {
 		http.Error(w, "containing collection/document does not exist", http.StatusNotFound)
 		return
 	}
 
-	pathPartsToCollection := parts[2 : path_len-1]
-	//var collection *database.Collection
-	collectionPath := strings.Join(pathPartsToCollection, "/")
-	coll, err := database.TraversePath(db, collectionPath)
+	pathPartsToParent := parts[2 : path_len-1]
+	parentPath := strings.Join(pathPartsToParent, "/")
+	parent, err := database.TraversePath(db, parentPath)
 	if err != nil {
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
 	}
-	collection, ok := coll.(*database.Collection)
-	if !ok {
-		http.Error(w, "Error: path does not lead to a valid collection.", http.StatusBadRequest)
-		return
-	}
+	collection, isCollection := parent.(*database.Collection)
+	document, isDocument := parent.(*database.Document)
+	if isCollection {
+		// Parent is a Collection. Uploading Docmeunt
+		bytes, err := io.ReadAll(r.Body)
+		if err != nil {
+			// handle error
+			return
+		}
+		document, replaced := collection.UpsertDocument(fileName, bytes)
+		response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + document.GetPath()})
+		if replaced {
+			w.WriteHeader(http.StatusOK)
+		} else {
+			w.WriteHeader(http.StatusCreated)
+		}
+		w.Write(response)
+		if err != nil {
+			http.Error(w, "Internal error.", http.StatusInternalServerError)
+		}
 
-	bytes, err := io.ReadAll(r.Body)
-	if err != nil {
-		// handle error
+	} else if isDocument {
+		// Parent is a Document. Uploading collection.
+		collection, replaced := document.UpsertCollection(fileName)
+		response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + collection.GetPath()})
+		if replaced {
+			w.WriteHeader(http.StatusOK)
+		} else {
+			w.WriteHeader(http.StatusCreated)
+		}
+		w.Write(response)
+		if err != nil {
+			http.Error(w, "Internal error.", http.StatusInternalServerError)
+		}
+	} else {
+		http.Error(w, "Error: path does not lead to a valid document or collection.", http.StatusBadRequest)
 		return
 	}
 
 	// TODO: We're going to want to check this against the schema
 	// Upsert our document into the collection!
-	document, replaced := collection.UpsertDocument(documentName, bytes)
-
-	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + document.GetPath()})
-	if err != nil {
-		http.Error(w, "Internal error.", http.StatusInternalServerError)
-	}
-	if replaced {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusCreated)
-	}
-	w.Write(response)
 }
+
+// Uploads a new collection to the specified database at the specified path
+// func (h *Handler) UploadCollection(w http.ResponseWriter, r *http.Request) {
+// 	w.Header().Set("Access-Control-Allow-Origin", "*")
+// 	w.Header().Set("Content-Type", "application/json")
+
+// 	path := r.URL.Path
+// 	trimmed_path := strings.Trim(path, "/")
+// 	parts := strings.Split(trimmed_path, "/")
+// 	if len(parts) < 3 {
+// 		http.Error(w, "No document path specified in URL.", http.StatusBadRequest)
+// 		return
+// 	}
+
+// 	databaseName := parts[1]
+// 	path_len := len(parts)
+// 	collectionName := parts[path_len-1]
+// 	db, ok := h.root.GetChildCollectionByName(databaseName)
+// 	if !ok {
+// 		http.Error(w, "containing collection/document does not exist", http.StatusNotFound)
+// 		return
+// 	}
+
+// 	pathPartsToDocument := parts[2 : path_len-1]
+// 	//var collection *database.Collection
+// 	documentPath := strings.Join(pathPartsToDocument, "/")
+// 	doc, err := database.TraversePath(db, documentPath)
+// 	if err != nil {
+// 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
+// 		return
+// 	}
+// 	document, ok := doc.(*database.Document)
+// 	if !ok {
+// 		http.Error(w, "Error: path does not lead to a valid collection.", http.StatusBadRequest)
+// 		return
+// 	}
+
+// 	// bytes, err := io.ReadAll(r.Body)
+// 	// if err != nil {
+// 	// 	// handle error
+// 	// 	return
+// 	// }
+// 	collection, replaced := document.UpsertCollection(collectionName)
+
+// 	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + collection.GetPath()})
+// 	if err != nil {
+// 		http.Error(w, "Internal error.", http.StatusInternalServerError)
+// 	}
+// 	if replaced {
+// 		w.WriteHeader(http.StatusOK)
+// 	} else {
+// 		w.WriteHeader(http.StatusCreated)
+// 	}
+// 	w.Write(response)
+// }
 
 func (h *Handler) DeleteDocument(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")

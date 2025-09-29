@@ -142,6 +142,17 @@ func (d *Document) MarshalJSON() ([]byte, error) {
 	return json.Marshal(ed)
 }
 
+func (d *Document) UpsertCollection(name string) (c *Collection, replaced bool) {
+	d.mtx.Lock()
+	defer d.mtx.Unlock()
+	collection := newCollection(d.path + "/" + name)
+	// Check if a collection already existed at this path (http server will need it for a response code)
+	_, exists := d.children[name]
+	d.children[name] = collection
+
+	return collection, exists
+}
+
 func (c *Document) DeleteCollection(name string) (deleted bool, err error) {
 	c.mtx.Lock()
 	defer c.mtx.Unlock()
