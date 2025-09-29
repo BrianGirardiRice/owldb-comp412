@@ -221,6 +221,7 @@ func (h *Handler) DeleteDocument(w http.ResponseWriter, r *http.Request) {
 	parentPathParts := parts[2 : len(parts)-1]
 	coll, err := database.TraversePath(db, parentPathParts)
 	if err != nil {
+		//QUESTION: Is there a better way to do this?
 		collectionPath := strings.Join(parentPathParts, "/")
 		slog.Error("TraversePath failed", "requested_path", collectionPath, "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)

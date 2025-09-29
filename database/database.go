@@ -5,7 +5,6 @@ import (
 )
 
 // Traverse path to find collection OR document. Returns a pointer.
-// KEY Note: Currently assumes root and first domain in path are same.
 func TraversePath(root *Collection, path []string) (interface{}, error) {
 	return TraverseColl(root, path)
 }
