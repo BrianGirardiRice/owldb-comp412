@@ -2,6 +2,7 @@ package http_server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -200,5 +201,118 @@ func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
+	w.Write(response)
+}
+
+func (h *Handler) DeleteDocument(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	path := r.URL.Path
+	trimmed_path := strings.Trim(path, "/")
+	parts := strings.Split(trimmed_path, "/")
+	if len(parts) < 3 {
+		http.Error(w, "No document path specified in URL.", http.StatusBadRequest)
+		return
+	}
+	databaseName := parts[1]
+	db, ok := h.root.GetChildCollectionByName(databaseName)
+	if !ok {
+		http.Error(w, "containing collection/document does not exist", http.StatusNotFound)
+		return
+	}
+
+	parentPathParts := parts[2 : len(parts)-1]
+	collectionPath := strings.Join(parentPathParts, "/")
+	coll, err := database.TraversePath(db, collectionPath)
+	if err != nil {
+		slog.Error("TraversePath failed", "requested_path", collectionPath, "error", err)
+		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
+		return
+	}
+
+	collection, ok := coll.(*database.Collection)
+	if !ok {
+		slog.Error("Type assertion to *Collection failed", "requested_path", collectionPath, "actual_type", fmt.Sprintf("%T", coll))
+		http.Error(w, "Error: path does not lead to a valid parent collection.", http.StatusBadRequest)
+		return
+	}
+
+	documentName := parts[len(parts)-1]
+	deleted, err := collection.DeleteDocument(documentName)
+	if err != nil {
+		slog.Error("DeleteDocument: internal error", "error", err, "document", documentName)
+		http.Error(w, "Internal error: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !deleted {
+		slog.Warn("DeleteDocument: document not found", "document", documentName)
+		http.Error(w, "Document not found: "+documentName, http.StatusNotFound)
+		return
+	}
+
+	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName})
+	if err != nil {
+		slog.Error("JSON marshaling failed", "database", databaseName, "error", err)
+		http.Error(w, "Internal error.", http.StatusInternalServerError)
+		return
+	}
+	slog.Info("DeleteDocument: success")
+	w.WriteHeader(http.StatusCreated)
+	w.Write(response)
+}
+
+func (h *Handler) DeleteCollection(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	path := r.URL.Path
+	trimmed_path := strings.Trim(path, "/")
+	parts := strings.Split(trimmed_path, "/")
+	if len(parts) < 3 {
+		http.Error(w, "No collection path specified in URL.", http.StatusBadRequest)
+		return
+	}
+	databaseName := parts[1]
+	db, ok := h.root.GetChildCollectionByName(databaseName)
+	if !ok {
+		http.Error(w, "containing collection/document does not exist", http.StatusNotFound)
+		return
+	}
+
+	parentPathParts := parts[2 : len(parts)-1]
+	parentPath := strings.Join(parentPathParts, "/")
+	doc, err := database.TraversePath(db, parentPath)
+	if err != nil {
+		slog.Error("TraversePath failed", "requested_path", parentPath, "error", err)
+		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
+		return
+	}
+
+	document, ok := doc.(*database.Document)
+	if !ok {
+		slog.Error("Type assertion to *Document failed", "requested_path", parentPath, "actual_type", fmt.Sprintf("%T", doc))
+		http.Error(w, "Error: path does not lead to a valid parent document.", http.StatusBadRequest)
+		return
+	}
+
+	collectionName := parts[len(parts)-1]
+	deleted, err := document.DeleteCollection(collectionName)
+	if err != nil {
+		slog.Error("DeleteCollection: internal error", "error", err, "document", collectionName)
+		http.Error(w, "Internal error: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	if !deleted {
+		slog.Warn("DeleteCollection: document not found", "document", collectionName)
+		http.Error(w, "Document not found: "+collectionName, http.StatusNotFound)
+		return
+	}
+
+	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName})
+	if err != nil {
+		slog.Error("JSON marshaling failed", "database", databaseName, "error", err)
+		http.Error(w, "Internal error.", http.StatusInternalServerError)
+		return
+	}
+	slog.Info("DeleteCollection: success")
+	w.WriteHeader(http.StatusCreated)
 	w.Write(response)
 }

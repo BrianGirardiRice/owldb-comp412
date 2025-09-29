@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+
 	//"sync"
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
@@ -40,6 +41,8 @@ func New() http.Handler {
 	mux.HandleFunc("GET /v1/{database}/", h.GetAllDocumentsFromCollection)
 	mux.HandleFunc("PUT /v1/{database}/{documentPath}", h.UploadDocument)
 	mux.HandleFunc("GET /v1/{database}/{documentPath}", h.GetDocument)
+	//mux.HandleFunc("DELETE /v1/{database}", h.DeleteCollection)
+	mux.HandleFunc("DELETE /v1/{database}/{documentPath}", h.DeleteDocument)
 
 	// DEBUG
 	return optionsMiddleware(mux)

@@ -90,3 +90,13 @@ func (c *Collection) GetDocumentInCollection(documentPath string) *Document {
 
 	return currDoc
 }
+
+func (c *Collection) DeleteDocument(name string) (deleted bool, err error) {
+	c.mtx.Lock()
+	defer c.mtx.Unlock()
+	if _, exists := c.children[name]; exists {
+		delete(c.children, name)
+		return true, nil
+	}
+	return false, nil
+}
