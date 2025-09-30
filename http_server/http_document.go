@@ -89,8 +89,7 @@ func (h *Handler) GetDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	documentPath := strings.Join(parts[2:], "/")
-	doc, err := database.TraversePath(db, documentPath)
+	doc, err := database.TraversePath(db, parts[2:])
 	if err != nil {
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
@@ -169,8 +168,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	pathPartsToParent := parts[2 : path_len-1]
-	parentPath := strings.Join(pathPartsToParent, "/")
-	parent, err := database.TraversePath(db, parentPath)
+	parent, err := database.TraversePath(db, pathPartsToParent)
 	if err != nil {
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
@@ -290,9 +288,9 @@ func (h *Handler) DeleteDocument(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parentPathParts := parts[2 : len(parts)-1]
-	collectionPath := strings.Join(parentPathParts, "/")
-	coll, err := database.TraversePath(db, collectionPath)
+	coll, err := database.TraversePath(db, parentPathParts)
 	if err != nil {
+		collectionPath := strings.Join(parentPathParts, "/")
 		slog.Error("TraversePath failed", "requested_path", collectionPath, "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
@@ -300,6 +298,7 @@ func (h *Handler) DeleteDocument(w http.ResponseWriter, r *http.Request) {
 
 	collection, ok := coll.(*database.Collection)
 	if !ok {
+		collectionPath := strings.Join(parentPathParts, "/")
 		slog.Error("Type assertion to *Collection failed", "requested_path", collectionPath, "actual_type", fmt.Sprintf("%T", coll))
 		http.Error(w, "Error: path does not lead to a valid parent collection.", http.StatusBadRequest)
 		return
@@ -346,9 +345,9 @@ func (h *Handler) DeleteCollection(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parentPathParts := parts[2 : len(parts)-1]
-	parentPath := strings.Join(parentPathParts, "/")
-	doc, err := database.TraversePath(db, parentPath)
+	doc, err := database.TraversePath(db, parentPathParts)
 	if err != nil {
+		parentPath := strings.Join(parentPathParts, "/")
 		slog.Error("TraversePath failed", "requested_path", parentPath, "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
@@ -356,6 +355,7 @@ func (h *Handler) DeleteCollection(w http.ResponseWriter, r *http.Request) {
 
 	document, ok := doc.(*database.Document)
 	if !ok {
+		parentPath := strings.Join(parentPathParts, "/")
 		slog.Error("Type assertion to *Document failed", "requested_path", parentPath, "actual_type", fmt.Sprintf("%T", doc))
 		http.Error(w, "Error: path does not lead to a valid parent document.", http.StatusBadRequest)
 		return
