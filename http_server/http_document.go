@@ -230,6 +230,7 @@ func (h *Handler) DeleteDocument(w http.ResponseWriter, r *http.Request) {
 
 	collection, ok := coll.(*database.Collection)
 	if !ok {
+		collectionPath := strings.Join(parentPathParts, "/")
 		slog.Error("Type assertion to *Collection failed", "requested_path", collectionPath, "actual_type", fmt.Sprintf("%T", coll))
 		http.Error(w, "Error: path does not lead to a valid parent collection.", http.StatusBadRequest)
 		return
@@ -286,6 +287,7 @@ func (h *Handler) DeleteCollection(w http.ResponseWriter, r *http.Request) {
 
 	document, ok := doc.(*database.Document)
 	if !ok {
+		parentPath := strings.Join(parentPathParts, "/")
 		slog.Error("Type assertion to *Document failed", "requested_path", parentPath, "actual_type", fmt.Sprintf("%T", doc))
 		http.Error(w, "Error: path does not lead to a valid parent document.", http.StatusBadRequest)
 		return
