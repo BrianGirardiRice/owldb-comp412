@@ -1,4 +1,4 @@
-package jsondata
+package schema_validator
 
 type SchemaValidator struct {
 }
