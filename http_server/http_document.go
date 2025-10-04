@@ -2,7 +2,6 @@ package http_server
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -142,7 +141,40 @@ func (h *Handler) CreateDatabase(w http.ResponseWriter, r *http.Request) {
 	w.Write(response)
 
 	//Unsure if we should return a message or not
-	//w.Write([]byte(`{"message": "Database created successfully."}`))
+	w.Write([]byte(`{"message": "Database created successfully."}`))
+}
+
+// Perminintly deletes a base level database
+func (h *Handler) DeleteDatabase(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json")
+
+	path := r.URL.Path
+	trimmed_path := strings.Trim(path, "/")
+	parts := strings.Split(trimmed_path, "/")
+	if len(parts) < 2 || parts[1] == "" {
+		http.Error(w, "No database name specified in path.", http.StatusBadRequest)
+		return
+	}
+	databaseName := parts[1]
+
+	//If database doesn't exists, throw error
+	if _, exists := h.root.GetChildCollectionByName(databaseName); !exists {
+		http.Error(w, "unable to delete database "+databaseName+": does not exist", http.StatusBadRequest)
+		return
+	}
+
+	h.root.DeleteDatabaseCollection(databaseName)
+
+	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName})
+	if err != nil {
+		http.Error(w, "Internal error.", http.StatusInternalServerError)
+	}
+	w.WriteHeader(http.StatusCreated)
+	w.Write(response)
+
+	//Unsure if we should return a message or not
+	w.Write([]byte(`{"message": "Database deleted successfully."}`))
 }
 
 // Uploads a new document to the specified database at the specified path
@@ -216,62 +248,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	// Upsert our document into the collection!
 }
 
-// Uploads a new collection to the specified database at the specified path
-// func (h *Handler) UploadCollection(w http.ResponseWriter, r *http.Request) {
-// 	w.Header().Set("Access-Control-Allow-Origin", "*")
-// 	w.Header().Set("Content-Type", "application/json")
-
-// 	path := r.URL.Path
-// 	trimmed_path := strings.Trim(path, "/")
-// 	parts := strings.Split(trimmed_path, "/")
-// 	if len(parts) < 3 {
-// 		http.Error(w, "No document path specified in URL.", http.StatusBadRequest)
-// 		return
-// 	}
-
-// 	databaseName := parts[1]
-// 	path_len := len(parts)
-// 	collectionName := parts[path_len-1]
-// 	db, ok := h.root.GetChildCollectionByName(databaseName)
-// 	if !ok {
-// 		http.Error(w, "containing collection/document does not exist", http.StatusNotFound)
-// 		return
-// 	}
-
-// 	pathPartsToDocument := parts[2 : path_len-1]
-// 	//var collection *database.Collection
-// 	documentPath := strings.Join(pathPartsToDocument, "/")
-// 	doc, err := database.TraversePath(db, documentPath)
-// 	if err != nil {
-// 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
-// 		return
-// 	}
-// 	document, ok := doc.(*database.Document)
-// 	if !ok {
-// 		http.Error(w, "Error: path does not lead to a valid collection.", http.StatusBadRequest)
-// 		return
-// 	}
-
-// 	// bytes, err := io.ReadAll(r.Body)
-// 	// if err != nil {
-// 	// 	// handle error
-// 	// 	return
-// 	// }
-// 	collection, replaced := document.UpsertCollection(collectionName)
-
-// 	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + collection.GetPath()})
-// 	if err != nil {
-// 		http.Error(w, "Internal error.", http.StatusInternalServerError)
-// 	}
-// 	if replaced {
-// 		w.WriteHeader(http.StatusOK)
-// 	} else {
-// 		w.WriteHeader(http.StatusCreated)
-// 	}
-// 	w.Write(response)
-// }
-
-func (h *Handler) DeleteDocument(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	path := r.URL.Path
 	trimmed_path := strings.Trim(path, "/")
@@ -288,64 +265,7 @@ func (h *Handler) DeleteDocument(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parentPathParts := parts[2 : len(parts)-1]
-	coll, err := database.TraversePath(db, parentPathParts)
-	if err != nil {
-		collectionPath := strings.Join(parentPathParts, "/")
-		slog.Error("TraversePath failed", "requested_path", collectionPath, "error", err)
-		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
-		return
-	}
-
-	collection, ok := coll.(*database.Collection)
-	if !ok {
-		collectionPath := strings.Join(parentPathParts, "/")
-		slog.Error("Type assertion to *Collection failed", "requested_path", collectionPath, "actual_type", fmt.Sprintf("%T", coll))
-		http.Error(w, "Error: path does not lead to a valid parent collection.", http.StatusBadRequest)
-		return
-	}
-
-	documentName := parts[len(parts)-1]
-	deleted, err := collection.DeleteDocument(documentName)
-	if err != nil {
-		slog.Error("DeleteDocument: internal error", "error", err, "document", documentName)
-		http.Error(w, "Internal error: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if !deleted {
-		slog.Warn("DeleteDocument: document not found", "document", documentName)
-		http.Error(w, "Document not found: "+documentName, http.StatusNotFound)
-		return
-	}
-
-	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName})
-	if err != nil {
-		slog.Error("JSON marshaling failed", "database", databaseName, "error", err)
-		http.Error(w, "Internal error.", http.StatusInternalServerError)
-		return
-	}
-	slog.Info("DeleteDocument: success")
-	w.WriteHeader(http.StatusCreated)
-	w.Write(response)
-}
-
-func (h *Handler) DeleteCollection(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	path := r.URL.Path
-	trimmed_path := strings.Trim(path, "/")
-	parts := strings.Split(trimmed_path, "/")
-	if len(parts) < 3 {
-		http.Error(w, "No collection path specified in URL.", http.StatusBadRequest)
-		return
-	}
-	databaseName := parts[1]
-	db, ok := h.root.GetChildCollectionByName(databaseName)
-	if !ok {
-		http.Error(w, "containing collection/document does not exist", http.StatusNotFound)
-		return
-	}
-
-	parentPathParts := parts[2 : len(parts)-1]
-	doc, err := database.TraversePath(db, parentPathParts)
+	parent, err := database.TraversePath(db, parentPathParts)
 	if err != nil {
 		parentPath := strings.Join(parentPathParts, "/")
 		slog.Error("TraversePath failed", "requested_path", parentPath, "error", err)
@@ -353,26 +273,35 @@ func (h *Handler) DeleteCollection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	document, ok := doc.(*database.Document)
-	if !ok {
-		parentPath := strings.Join(parentPathParts, "/")
-		slog.Error("Type assertion to *Document failed", "requested_path", parentPath, "actual_type", fmt.Sprintf("%T", doc))
-		http.Error(w, "Error: path does not lead to a valid parent document.", http.StatusBadRequest)
-		return
-	}
-
-	collectionName := parts[len(parts)-1]
-	deleted, err := document.DeleteCollection(collectionName)
-	if err != nil {
-		slog.Error("DeleteCollection: internal error", "error", err, "document", collectionName)
-		http.Error(w, "Internal error: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	if !deleted {
-		slog.Warn("DeleteCollection: document not found", "document", collectionName)
-		http.Error(w, "Document not found: "+collectionName, http.StatusNotFound)
-		return
+	childName := parts[len(parts)-1]
+	collection, isCollection := parent.(*database.Collection)
+	document, isDocument := parent.(*database.Document)
+	if isCollection {
+		// Parent is a Collection. Deleting Documeunt
+		deleted, err := collection.DeleteDocument(childName)
+		if err != nil {
+			slog.Error("DeleteDocument: internal error", "error", err, "document", childName)
+			http.Error(w, "Internal error: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if !deleted {
+			slog.Warn("DeleteDocument: document not found", "document", childName)
+			http.Error(w, "Document not found: "+childName, http.StatusNotFound)
+			return
+		}
+	} else if isDocument {
+		//Parent is a Document. Deleting Collection
+		deleted, err := document.DeleteCollection(childName)
+		if err != nil {
+			slog.Error("DeleteCollection: internal error", "error", err, "collection", childName)
+			http.Error(w, "Internal error: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if !deleted {
+			slog.Warn("DeleteCollection: document not found", "collection", childName)
+			http.Error(w, "Collection not found: "+childName, http.StatusNotFound)
+			return
+		}
 	}
 
 	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName})
@@ -381,7 +310,66 @@ func (h *Handler) DeleteCollection(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal error.", http.StatusInternalServerError)
 		return
 	}
-	slog.Info("DeleteCollection: success")
-	w.WriteHeader(http.StatusCreated)
+	//MEETING TODO: Do we want this more specific?
+	slog.Info("Delete: success")
+	w.WriteHeader(http.StatusNoContent)
 	w.Write(response)
 }
+
+// func (h *Handler) DeleteCollection(w http.ResponseWriter, r *http.Request) {
+// 	w.Header().Set("Access-Control-Allow-Origin", "*")
+// 	path := r.URL.Path
+// 	trimmed_path := strings.Trim(path, "/")
+// 	parts := strings.Split(trimmed_path, "/")
+// 	if len(parts) < 3 {
+// 		http.Error(w, "No collection path specified in URL.", http.StatusBadRequest)
+// 		return
+// 	}
+// 	databaseName := parts[1]
+// 	db, ok := h.root.GetChildCollectionByName(databaseName)
+// 	if !ok {
+// 		http.Error(w, "containing collection/document does not exist", http.StatusNotFound)
+// 		return
+// 	}
+
+// 	parentPathParts := parts[2 : len(parts)-1]
+// 	doc, err := database.TraversePath(db, parentPathParts)
+// 	if err != nil {
+// 		parentPath := strings.Join(parentPathParts, "/")
+// 		slog.Error("TraversePath failed", "requested_path", parentPath, "error", err)
+// 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
+// 		return
+// 	}
+
+// 	document, ok := doc.(*database.Document)
+// 	if !ok {
+// 		parentPath := strings.Join(parentPathParts, "/")
+// 		slog.Error("Type assertion to *Document failed", "requested_path", parentPath, "actual_type", fmt.Sprintf("%T", doc))
+// 		http.Error(w, "Error: path does not lead to a valid parent document.", http.StatusBadRequest)
+// 		return
+// 	}
+
+// 	collectionName := parts[len(parts)-1]
+// 	deleted, err := document.DeleteCollection(collectionName)
+// 	if err != nil {
+// 		slog.Error("DeleteCollection: internal error", "error", err, "document", collectionName)
+// 		http.Error(w, "Internal error: "+err.Error(), http.StatusInternalServerError)
+// 		return
+// 	}
+
+// 	if !deleted {
+// 		slog.Warn("DeleteCollection: document not found", "document", collectionName)
+// 		http.Error(w, "Document not found: "+collectionName, http.StatusNotFound)
+// 		return
+// 	}
+
+// 	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName})
+// 	if err != nil {
+// 		slog.Error("JSON marshaling failed", "database", databaseName, "error", err)
+// 		http.Error(w, "Internal error.", http.StatusInternalServerError)
+// 		return
+// 	}
+// 	slog.Info("DeleteCollection: success")
+// 	w.WriteHeader(http.StatusCreated)
+// 	w.Write(response)
+// }

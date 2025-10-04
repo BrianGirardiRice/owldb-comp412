@@ -43,6 +43,17 @@ func (d *RootDocument) CreateDatabaseCollection(name string) *Collection {
 	return newCollection
 }
 
+// DeleteDatabaseCollection removes a child Collection with the specified name from the root.
+func (d *RootDocument) DeleteDatabaseCollection(name string) (deleted bool) {
+	d.mtx.Lock()
+	defer d.mtx.Unlock()
+	if _, exists := d.children[name]; exists {
+		delete(d.children, name)
+		return true
+	}
+	return false
+}
+
 type Meta struct {
 	createdBy      string
 	createdAt      int64
