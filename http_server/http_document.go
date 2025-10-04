@@ -69,15 +69,15 @@ func (h *Handler) GetAllDocumentsFromCollection(w http.ResponseWriter, r *http.R
 }
 
 // Given a path, returns the document at that path from the root node
-func (h *Handler) GetDocument(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 
 	path := r.URL.Path
 	trimmed_path := strings.Trim(path, "/")
 	parts := strings.Split(trimmed_path, "/")
-	if len(parts) < 3 {
-		http.Error(w, "Tried to traverse empty path.", http.StatusBadRequest)
+	if len(parts) < 2 || parts[1] == "" {
+		http.Error(w, "No child collection specified in path.", http.StatusBadRequest)
 		return
 	}
 
@@ -88,27 +88,54 @@ func (h *Handler) GetDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	doc, err := database.TraversePath(db, parts[2:])
+	file, err := database.TraversePath(db, parts[2:])
 	if err != nil {
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
 	}
 
-	document, ok := doc.(*database.Document)
-	if !ok {
-		http.Error(w, "Error: path does not lead to a valid document.", http.StatusBadRequest)
-		return
-	}
+	collection, isCollection := file.(*database.Collection)
+	document, isDocument := file.(*database.Document)
+	if isCollection {
+		// Getting All Documents in Collection
+		// We need to Marshal each document, and then append them all to a list
+		// json.RawMessage is basically []byte but doesn't get double encoded
+		allDocs := make([]json.RawMessage, 0)
+		for _, doc := range collection.ListAllInCollection() {
+			marshalled, err := doc.MarshalJSON()
+			if err != nil {
+				slog.Error("GetAllDocuments: error marshaling documents", "error", err)
+				http.Error(w, `"internal server error"`, http.StatusInternalServerError)
+				return
+			}
+			allDocs = append(allDocs, marshalled)
+		}
 
-	marshalled, err := json.Marshal(document)
-	if err != nil {
-		http.Error(w, "Error marshalling document: "+err.Error(), http.StatusInternalServerError)
+		encoded, err := json.Marshal(allDocs)
+		if err != nil {
+			slog.Error("GetAllDocuments: error marshaling documents", "error", err)
+			http.Error(w, `"internal server error"`, http.StatusInternalServerError)
+			return
+		}
+
+		slog.Info("GetAllDocuments: success")
+		w.WriteHeader(http.StatusOK)
+		w.Write(encoded)
+	} else if isDocument {
+		// Getting document
+		marshalled, err := json.Marshal(document)
+		if err != nil {
+			http.Error(w, "Error marshalling document: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.Write(marshalled)
+		w.Header().Set("Content-Type", "application/json")
+	} else {
+		http.Error(w, "Error: path does not lead to a valid document or collection.", http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	w.Write(marshalled)
-	w.Header().Set("Content-Type", "application/json")
 }
 
 // Creates a new database with the name provided in the URL
@@ -170,7 +197,7 @@ func (h *Handler) DeleteDatabase(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, "Internal error.", http.StatusInternalServerError)
 	}
-	w.WriteHeader(http.StatusCreated)
+	w.WriteHeader(http.StatusNoContent)
 	w.Write(response)
 
 	//Unsure if we should return a message or not
@@ -298,10 +325,13 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !deleted {
-			slog.Warn("DeleteCollection: document not found", "collection", childName)
+			slog.Warn("DeleteCollection: collection not found", "collection", childName)
 			http.Error(w, "Collection not found: "+childName, http.StatusNotFound)
 			return
 		}
+	} else {
+		http.Error(w, "Error: path does not lead to a valid document or collection.", http.StatusBadRequest)
+		return
 	}
 
 	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName})
