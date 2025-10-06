@@ -3,69 +3,90 @@ package auth
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
+	"time"
 )
 
-// TokenManager manages user tokens for authentication.
+//LoginRequest is the minimal login payload
 type LoginRequest struct {
     Username string `json:"username"`
 }
 
-// Login handles user login requests, generating and returning a token.
-func (tm *TokenManager) Login(w http.ResponseWriter, r *http.Request) {
-	var loginReq LoginRequest
+//AuthService implements authentication logic and depends on a TokenStore (injected)
+type AuthService struct {
+	store TokenStore
+}
 
-	// Decode the JSON request body into the LoginRequest struct
+//NewAuthService constructs an AuthService with given TokenStore
+func NewAuthService(store TokenStore) *AuthService {
+	return &AuthService{store: store}
+}
+
+// Login handles POST /auth, creates a random token, stores it and returns it to the client
+func (s *AuthService) Login(w http.ResponseWriter, r *http.Request) {
+	var loginReq LoginRequest
 	if err := json.NewDecoder(r.Body).Decode(&loginReq); err != nil {
 		http.Error(w, "Invalid request payload", http.StatusBadRequest)
 		return
 	}
-
-	// Basic validation: ensure username is provided
 	if loginReq.Username == "" {
 		http.Error(w, "Username is required", http.StatusBadRequest)
 		return
 	}
-	
-	// Generate a token for the user
-	token, err := tm.AddToken(loginReq.Username)
+
+	//Generate secure random token (32 bytes)
+	token, err := GenerateToken(32)
 	if err != nil {
 		http.Error(w, "Error generating token", http.StatusInternalServerError)
 		return
 	}
-	
-	// Return the token in the response
-	response, err := json.Marshal(map[string]string{"token": token})
-	if err != nil {
-		http.Error(w, "Internal error.", http.StatusInternalServerError)
+
+	expiry := time.Now().UTC().Add(time.Hour)
+	if err := s.store.Save(token, loginReq.Username, expiry); err != nil {
+		http.Error(w, "Error saving token", http.StatusInternalServerError)
 		return
 	}
+
+	resp := map[string]string{"token": token}
+	response, _ := json.Marshal(resp)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	w.Write(response)
 }
 
-
-// Logout handles user logout requests, invalidating the provided token.
-func (tm *TokenManager) Logout(w http.ResponseWriter, r *http.Request) {
-	// Extract token from Authorization header
-	token := r.Header.Get("Authorization")
-	if token == "" {
+//Logout handles DELETE /auth, expecting Authorization: Bearer <token>
+func (s *AuthService) Logout(w http.ResponseWriter, r *http.Request) {
+	authHeader := r.Header.Get("Authorization")
+	if authHeader == "" {
 		http.Error(w, "No token provided", http.StatusUnauthorized)
 		return
 	}
+	if !strings.HasPrefix(authHeader, "Bearer ") {
+		http.Error(w, "Invalid authorization header", http.StatusUnauthorized)
+		return
+	}
+	token := strings.TrimSpace(authHeader[len("Bearer "):])
 
-	tm.mtx.Lock()
-	defer tm.mtx.Unlock()
-
-	// Remove the token to invalidate it
-	removed := tm.RemoveToken(token)
-	if !removed {
+	removed, err := s.store.Delete(token)
+	if err != nil || !removed {
 		http.Error(w, "Invalid token", http.StatusUnauthorized)
 		return
 	}
-
-	// Successfully logged out
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte(`{"message": "Logged out successfully."}`))
+}
+
+//ValidateToken checks a raw token string and returns the associated username if valid
+func (s *AuthService) ValidateToken(token string) (string, bool) {
+	t, ok, err := s.store.Get(token)
+	if err != nil || !ok {
+		return "", false
+	}
+	if time.Now().UTC().After(t.Expiry) {
+		// token expired; remove it (ignore error)
+		_, _ = s.store.Delete(token)
+		return "", false
+	}
+	return t.User, true
 }

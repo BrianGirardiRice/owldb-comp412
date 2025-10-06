@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/auth"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/http_server"
 )
 
@@ -21,7 +22,9 @@ func main() {
 	var err error
 
 	// Your code goes here.
-	handler := http_server.New()
+	store := auth.NewInMemoryTokenStore()
+    authSvc := auth.NewAuthService(store)
+    handler := http_server.New(authSvc)
 
 	portFlag := flag.Int("p", 3318, "Port to listen on (default 3318)")
 	schemaFlag := flag.String("s", "", "JSON schema file name")

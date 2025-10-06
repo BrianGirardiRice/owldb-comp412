@@ -17,10 +17,11 @@ import (
 // This will make it easier to test and avoids the use of a singleton / global variable for the root.
 type Handler struct {
 	root *database.RootDocument
+	auth Auth
 }
 
-func NewHandler(root *database.RootDocument) *Handler {
-	return &Handler{root: root}
+func NewHandler(root *database.RootDocument, auth Auth) *Handler {
+	return &Handler{root: root, auth: auth}
 }
 
 // GetAllDocumentsFromCollection fetches all documents in the specified database

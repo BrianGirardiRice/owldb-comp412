@@ -8,9 +8,16 @@ import (
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/logger"
+	"strings"
 )
 
-func New() http.Handler {
+type Auth interface {
+    Login(w http.ResponseWriter, r *http.Request)
+    Logout(w http.ResponseWriter, r *http.Request)
+	ValidateToken(token string) (string, bool)
+}
+
+func New(auth Auth) http.Handler {
 
 	//Setting up logger
 	logOpts := &logger.PrettyHandlerOptions{
@@ -25,7 +32,7 @@ func New() http.Handler {
 	// TODO: Should this go here? Or in main.go?
 	// Initialize root of OwlDB
 	root := database.NewRootDocument()
-	h := NewHandler(root)
+	h := NewHandler(root, auth)
 
 	/*// DEBUG for testing
 	data := map[string]string{"bob": "yay"}
@@ -40,13 +47,48 @@ func New() http.Handler {
 	mux.HandleFunc("GET /v1/{database}/", h.GetAllDocumentsFromCollection)
 	mux.HandleFunc("PUT /v1/{database}/{documentPath}", h.UploadDocument)
 	mux.HandleFunc("GET /v1/{database}/{documentPath}", h.GetDocument)
-	//mux.HandleFunc("POST /auth", idk)
-	//mux.HandleFunc("DELETE /auth", idk)
+	mux.HandleFunc("POST /auth", h.auth.Login)
+	mux.HandleFunc("DELETE /auth", h.auth.Logout)
 
-	// DEBUG
-	return optionsMiddleware(mux)
+	wrapped := authMiddleware(mux, auth)
+	return optionsMiddleware(wrapped)
 }
 
+//authMiddleware enforces that all requests (except POST /auth and OPTIONS)
+func authMiddleware(next http.Handler, authImpl Auth) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Allow OPTIONS without auth
+		if r.Method == http.MethodOptions {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// Allow POST /auth (login) without auth
+		path := strings.Trim(r.URL.Path, "/")
+		if r.Method == http.MethodPost && path == "auth" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// For all other requests, require Authorization: Bearer <token>
+		authHeader := r.Header.Get("Authorization")
+		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		token := strings.TrimSpace(authHeader[len("Bearer "):])
+		if token == "" {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if _, ok := authImpl.ValidateToken(token); !ok {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
 // im looking thru the documentation to see if he specified after permissions for certain methods
 // okok
 func optionsMiddleware(next http.Handler) http.Handler {
