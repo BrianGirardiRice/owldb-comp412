@@ -1,7 +1,6 @@
 package http_server
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 	"os"
@@ -13,9 +12,6 @@ import (
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/logger"
 )
-
-
-type userName struct{}
 
 type Auth interface {
 	Login(w http.ResponseWriter, r *http.Request)
@@ -63,6 +59,7 @@ func New(auth Auth) http.Handler {
 // authMiddleware enforces that all requests (except POST /auth and OPTIONS)
 func authMiddleware(next http.Handler, authImpl Auth) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
 		// Allow OPTIONS without auth
 		if r.Method == http.MethodOptions {
 			slog.Info("OPTIONS request")
@@ -106,8 +103,6 @@ func authMiddleware(next http.Handler, authImpl Auth) http.Handler {
 		}
 		// Store username in context for handlers
 		slog.Info("Authorized request", "method", r.Method, "path", r.URL.Path, "user", username)
-		ctx := context.WithValue(r.Context(), userName{}, username)
-		r = r.WithContext(ctx)
 		next.ServeHTTP(w, r)
 	})
 }

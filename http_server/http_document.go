@@ -188,14 +188,14 @@ func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user := r.Context().Value(userName{}).(string)
-	if user == "" {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		slog.Error("UploadDocument: unauthorized")
-		return
+	var username string
+
+	token := r.Header.Get("Authorization")
+	if strings.HasPrefix(token, "Bearer ") {
+		username, _ = h.auth.ValidateToken(strings.TrimPrefix(token, "Bearer "))
 	}
 
-	document, replaced := collection.UpsertDocument(documentName, bytes, user)
+	document, replaced := collection.UpsertDocument(documentName, bytes, username)
 
 	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + document.GetPath()})
 	if err != nil {
