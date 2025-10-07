@@ -190,7 +190,16 @@ func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
 
 	// TODO: We're going to want to check this against the schema
 	// Upsert our document into the collection!
-	document, replaced := collection.UpsertDocument(documentName, bytes)
+	// Extract username from context (set by auth middleware)
+	userIface := r.Context().Value(userContextKey{})
+	user := ""
+	if userIface != nil {
+		if us, ok := userIface.(string); ok {
+			user = us
+		}
+	}
+
+	document, replaced := collection.UpsertDocument(documentName, bytes, user)
 
 	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + document.GetPath()})
 	if err != nil {

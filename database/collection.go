@@ -43,17 +43,22 @@ func (c *Collection) GetPath() string {
 	return c.path
 }
 
-// UpsertDocument creates a new Document from the byte array, and upserts it to the Collection its called on.
-func (c *Collection) UpsertDocument(name string, doc []byte) (d *Document, replaced bool) {
+// UpsertDocument creates or replaces a document. The 'user' is recorded in metadata.
+func (c *Collection) UpsertDocument(name string, doc []byte, user string) (d *Document, replaced bool) {
 	c.mtx.Lock()
 	defer c.mtx.Unlock()
-	document := NewDocument(c.path+"/"+name, doc)
-	// Check if a document already existed at this path (http server will need it for a response code)
-	_, exists := c.children[name]
+	
+	existing, exists := c.children[name]
+	if exists {
+		// keep collection lock for map safety while we access existing
+		c.mtx.Unlock()
+		replaced = existing.UpdateContent(doc, user)
+		return existing, replaced
+	}
+	// create new document
+	document := NewDocument(c.path+"/"+name, doc, user)
 	c.children[name] = document
-
-	// We
-	return document, exists
+	return document, false
 }
 
 // GetDocumentInCollection gets a document you want to find in a collection by the relative path

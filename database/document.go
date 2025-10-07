@@ -75,8 +75,8 @@ type Document struct {
 	meta       Meta
 }
 
-// Document constructor — supply JSON data
-func NewDocument(path string, doc []byte) *Document {
+// Document constructor — supply JSON data and the creating user
+func NewDocument(path string, doc []byte, creator string) *Document {
 	// TODO: We should probably be doing this under the context of an authenticated user,
 	//  rather than passing the createdBy as a parameter.
 	res := &Document{
@@ -87,13 +87,24 @@ func NewDocument(path string, doc []byte) *Document {
 		schemaData: make(map[string]interface{}),
 		// TODO: Fill in default metadata
 		meta: Meta{
-			createdBy:      "",
+			createdBy:      creator,
 			createdAt:      time.Now().UnixMilli(),
-			lastModifiedBy: "",
+			lastModifiedBy: creator,
 			lastModifiedAt: time.Now().UnixMilli(),
 		},
 	}
 	return res
+}
+
+// UpdateContent updates the document bytes and metadata for the modifying user.
+func (d *Document) UpdateContent(newDoc []byte, user string) (replaced bool) {
+	d.mtx.Lock()
+	defer d.mtx.Unlock()
+	replaced = len(d.doc) != 0
+	d.doc = newDoc
+	d.meta.lastModifiedBy = user
+	d.meta.lastModifiedAt = time.Now().UnixMilli()
+	return replaced
 }
 
 // Adds one pair of schema field and data
@@ -141,3 +152,85 @@ func (d *Document) MarshalJSON() ([]byte, error) {
 
 	return json.Marshal(ed)
 }
+
+
+// || parts[1] == "" {
+// 		http.Error(w, "No database name specified in path.", http.StatusBadRequest)
+// 		return
+// 	}
+// 	databaseName := parts[1]
+
+// 	//If database already exists, throw error
+// 	if _, exists := root.Children[databaseName]; exists {
+// 		http.Error(w, "Database already exists.", http.StatusConflict)
+// 		return
+// 	}
+
+// 	root.Children[databaseName] = NewCollection(databaseName)
+
+// 	w.WriteHeader(http.StatusCreated)
+
+// 	//Unsure if we should return a message or not
+// 	//w.Write([]byte(`{"message": "Database created successfully."}`))
+// }
+
+
+
+// //Uploads a new document to the specified database at the specified path
+// func (root *RootDocument) UploadDocument(w http.ResponseWriter, r *http.Request) {
+// 	w.Header().Set("Access-Control-Allow-Origin", "*")
+// 	w.Header().Set("Content-Type", "application/json")
+
+// 	path := r.URL.Path
+// 	trimmed_path := strings.Trim(path, "/")
+// 	parts := strings.Split(trimmed_path, "/")
+// 	if len(parts) < 3 {
+// 		http.Error(w, "No document path specified in URL.", http.StatusBadRequest)
+// 		return
+// 	}
+	
+// 	databaseName := parts[1]
+// 	path_len := len(parts)
+// 	documentName := parts[path_len-1]
+// 	database, ok := root.Children[databaseName]
+// 	if !ok {
+// 		http.Error(w, "Database not found: "+databaseName, http.StatusNotFound)
+// 		return
+// 	}
+	
+// 	collectionPath := strings.Join(parts[2:path_len], "/")
+// 	coll, err := TraversePath(database, collectionPath)
+// 	if err != nil {
+// 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
+// 		return
+// 	}
+
+// 	collection, ok := coll.(*Collection)
+// 	if !ok {
+// 		http.Error(w, "Error: path does not lead to a valid collection.", http.StatusBadRequest)
+// 		return
+// 	}
+
+
+
+// 	// Look into this
+// 	var doc Document
+// 	err = json.NewDecoder(r.Body).Decode(&doc)
+// 	if err != nil {
+// 		// handle error
+// 		return
+// 	}
+// 	// Add document to collection
+// 	collection.Children[documentName] = &doc 
+
+
+
+// 	// Or look into this
+// 	collection.Children[documentName] = &Document{
+// 		Path: collectionPath + "/" + documentName, 
+// 		Doc: nil, 
+// 		SchemaData: nil, 
+// 		Meta: nil, 
+// 		Children: make(map[string]*Collection)}
+// 	w.WriteHeader(http.StatusCreated)
+// }

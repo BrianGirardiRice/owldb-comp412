@@ -4,6 +4,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/auth"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/http_server"
@@ -22,9 +24,9 @@ func main() {
 	var err error
 
 	// Your code goes here.
-	store := auth.NewInMemoryTokenStore()
-    authSvc := auth.NewAuthService(store)
-    handler := http_server.New(authSvc)
+	store := auth.NewTokenStorage()
+	authSvc := auth.NewAuthService(store)
+	handler := http_server.New(authSvc)
 
 	portFlag := flag.Int("p", 3318, "Port to listen on (default 3318)")
 	schemaFlag := flag.String("s", "", "JSON schema file name")
@@ -35,6 +37,40 @@ func main() {
 	if *schemaFlag == "" {
 		slog.Error("Error: -s <JSON schema file name> is required")
 		os.Exit(2)
+	}
+
+	//Load and parse token file if not empty
+	if *tokenFlag != "" {
+		slog.Info("Loading tokens:", "tokens", *tokenFlag)
+
+		data, err := os.ReadFile(*tokenFlag)
+		if err != nil {
+			slog.Error("Unable to read token file", "file", *tokenFlag, "error", err)
+			os.Exit(2)
+		}
+
+		var tokens map[string]string
+		if err := json.Unmarshal(data, &tokens); err != nil {
+			slog.Error("Invalid token JSON", "error", err)
+			os.Exit(2)
+		}
+
+		//Install tokens with expiry 24 hours from now
+		expiry := time.Now().UTC().Add(24 * time.Hour)
+		for user, token := range tokens {
+
+			//Empty user or token are not allowed
+			if token == "" || user == "" {
+				slog.Warn("Skipping empty user or token", "user", user)
+				continue
+			}
+			// Try to save the token
+			if err := store.Save(token, user, expiry); err != nil {
+				slog.Warn("Could not install token", "user", user, "error", err)
+			} else {
+				slog.Info("Installed token for user", "user", user)
+			}
+		}
 	}
 
 	slog.Info("Flags", "port", *portFlag, "-s", *schemaFlag, "-t", *tokenFlag)

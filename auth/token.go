@@ -8,29 +8,29 @@ import (
 	"time"
 )
 
-//DI interface for token storage
+// DI interface for token storage
 type TokenStore interface {
 	Save(token string, user string, expiry time.Time) error
 	Get(token string) (Token, bool, error)
 	Delete(token string) (bool, error)
 }
 
-//Token represents an authentication token associated with a user and an expiry time.
+// Token represents an authentication token associated with a user and an expiry time.
 type Token struct {
-	User string
+	User      string
 	CreatedAt time.Time
-	Expiry time.Time
+	Expiry    time.Time
 }
 
-//InMemoryTokenStore is an implementation of TokenStore.
-type InMemoryTokenStore struct {
+// TokenStorage is an implementation of TokenStore.
+type TokenStorage struct {
 	mtx    sync.RWMutex
 	tokens map[string]Token
 }
 
-//NewInMemoryTokenStore constructs a new in-memory token store.
-func NewInMemoryTokenStore() *InMemoryTokenStore {
-	s := &InMemoryTokenStore{tokens: make(map[string]Token)}
+// NewTokenStorage constructs a new in-memory token store.
+func NewTokenStorage() *TokenStorage {
+	s := &TokenStorage{tokens: make(map[string]Token)}
 	// start a janitor to cleanup expired tokens every 30 min
 	go func() {
 		ticker := time.NewTicker(30 * time.Minute)
@@ -49,8 +49,8 @@ func NewInMemoryTokenStore() *InMemoryTokenStore {
 	return s
 }
 
-//Saves a new token. Returns an error if the token already exists.
-func (s *InMemoryTokenStore) Save(token string, user string, expiry time.Time) error {
+// Saves a new token. Returns an error if the token already exists.
+func (s *TokenStorage) Save(token string, user string, expiry time.Time) error {
 	s.mtx.Lock()
 	defer s.mtx.Unlock()
 	if _, exists := s.tokens[token]; exists {
@@ -60,16 +60,16 @@ func (s *InMemoryTokenStore) Save(token string, user string, expiry time.Time) e
 	return nil
 }
 
-//Gets a token. Returns the token, a boolean indicating if it was found, and an error if any.
-func (s *InMemoryTokenStore) Get(token string) (Token, bool, error) {
+// Gets a token. Returns the token, a boolean indicating if it was found, and an error if any.
+func (s *TokenStorage) Get(token string) (Token, bool, error) {
 	s.mtx.RLock()
 	defer s.mtx.RUnlock()
 	t, ok := s.tokens[token]
 	return t, ok, nil
 }
 
-//Deletes a token. Returns a boolean indicating if it was deleted, and an error if any.
-func (s *InMemoryTokenStore) Delete(token string) (bool, error) {
+// Deletes a token. Returns a boolean indicating if it was deleted, and an error if any.
+func (s *TokenStorage) Delete(token string) (bool, error) {
 	s.mtx.Lock()
 	defer s.mtx.Unlock()
 	if _, ok := s.tokens[token]; !ok {
@@ -79,7 +79,7 @@ func (s *InMemoryTokenStore) Delete(token string) (bool, error) {
 	return true, nil
 }
 
-//GenerateToken generates a URL-safe base64 encoded securely generated random token
+// GenerateToken generates a URL-safe base64 encoded securely generated random token
 func GenerateToken(n int) (string, error) {
 	if n <= 0 {
 		n = 32

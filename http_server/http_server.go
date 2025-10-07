@@ -1,6 +1,7 @@
 package http_server
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"os"
@@ -94,16 +95,22 @@ func authMiddleware(next http.Handler, authImpl Auth) http.Handler {
 			return
 		}
 
-		if _, ok := authImpl.ValidateToken(token); !ok {
+		username, ok := authImpl.ValidateToken(token)
+		if !ok {
 			slog.Error("Unauthorized request", "reason", "invalid token")
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
-
-		slog.Info("Authorized request", "method", r.Method, "path", r.URL.Path)
+		// Store username in context for handlers
+		slog.Info("Authorized request", "method", r.Method, "path", r.URL.Path, "user", username)
+		ctx := context.WithValue(r.Context(), userContextKey{}, username)
+		r = r.WithContext(ctx)
 		next.ServeHTTP(w, r)
 	})
 }
+
+// typed context key for username
+type userContextKey struct{}
 
 // im looking thru the documentation to see if he specified after permissions for certain methods
 // okok
