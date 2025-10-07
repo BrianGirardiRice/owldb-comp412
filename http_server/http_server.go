@@ -14,6 +14,9 @@ import (
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/logger"
 )
 
+
+type userName struct{}
+
 type Auth interface {
 	Login(w http.ResponseWriter, r *http.Request)
 	Logout(w http.ResponseWriter, r *http.Request)
@@ -103,14 +106,11 @@ func authMiddleware(next http.Handler, authImpl Auth) http.Handler {
 		}
 		// Store username in context for handlers
 		slog.Info("Authorized request", "method", r.Method, "path", r.URL.Path, "user", username)
-		ctx := context.WithValue(r.Context(), userContextKey{}, username)
+		ctx := context.WithValue(r.Context(), userName{}, username)
 		r = r.WithContext(ctx)
 		next.ServeHTTP(w, r)
 	})
 }
-
-// typed context key for username
-type userContextKey struct{}
 
 // im looking thru the documentation to see if he specified after permissions for certain methods
 // okok

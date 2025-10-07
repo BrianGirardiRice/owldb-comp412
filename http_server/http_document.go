@@ -188,15 +188,11 @@ func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// TODO: We're going to want to check this against the schema
-	// Upsert our document into the collection!
-	// Extract username from context (set by auth middleware)
-	userIface := r.Context().Value(userContextKey{})
-	user := ""
-	if userIface != nil {
-		if us, ok := userIface.(string); ok {
-			user = us
-		}
+	user := r.Context().Value(userName{}).(string)
+	if user == "" {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		slog.Error("UploadDocument: unauthorized")
+		return
 	}
 
 	document, replaced := collection.UpsertDocument(documentName, bytes, user)
