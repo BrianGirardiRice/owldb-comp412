@@ -237,6 +237,17 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	document, isDocument := parent.(*database.Document)
 	if isCollection {
 		// Parent is a Collection. Uploading Docmeunt
+		mode := r.URL.Query().Get("mode")
+		// Check if document already exists with given name
+		if mode == "nooverwrite" {
+			_, exists := collection.GetChildByName(fileName)
+			if exists {
+				slog.Error("Error uploading document: No overwrite allowed", "requested_path", trimmed_path, "document_name", fileName)
+				http.Error(w, "Document already exists at this path; overwrite not permitted.", http.StatusPreconditionFailed)
+				return
+			}
+		}
+
 		bytes, err := io.ReadAll(r.Body)
 		if err != nil {
 			// handle error
