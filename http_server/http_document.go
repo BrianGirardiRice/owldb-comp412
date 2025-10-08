@@ -21,10 +21,11 @@ import (
 type Handler struct {
 	root   *database.RootDocument
 	schema *jsonschema.Schema
+	auth Auth
 }
 
-func NewHandler(root *database.RootDocument, schema *jsonschema.Schema) *Handler {
-	return &Handler{root: root, schema: schema}
+func NewHandler(root *database.RootDocument, schema *jsonschema.Schema, auth Auth) *Handler {
+	return &Handler{root: root, schema: schema, auth: auth}
 }
 
 // GetAllDocumentsFromCollection fetches all documents in the specified database
@@ -259,6 +260,13 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		var username string
+
+		token := r.Header.Get("Authorization")
+		if strings.HasPrefix(token, "Bearer ") {
+			username, _ = h.auth.ValidateToken(strings.TrimPrefix(token, "Bearer "))
+		}
+
 		// Per the requirements, unmarshal the data into JSONValue to validate it.
 		var docValue jsondata.JSONValue
 		if err := json.Unmarshal(bytes, &docValue); err != nil {
@@ -275,7 +283,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		document, replaced := collection.UpsertDocument(fileName, bytes)
+		document, replaced := collection.UpsertDocument(fileName, bytes, username)
 		response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + document.GetPath()})
 		if replaced {
 			w.WriteHeader(http.StatusOK)

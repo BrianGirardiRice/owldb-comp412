@@ -26,7 +26,7 @@ func TestCollection_UpsertDocument(t *testing.T) {
 	data := map[string]interface{}{"field 1": "value 1", "field 2": 2, "field 3": map[string]interface{}{"sub-value1": true}}
 	marshalled, _ := json.Marshal(data)
 
-	dbCollection.UpsertDocument("document1", marshalled)
+    dbCollection.UpsertDocument("document1", marshalled, "tester")
 
 	if len(dbCollection.children) != 1 {
 		t.Error("DB children should have length 1")
@@ -68,7 +68,7 @@ func TestCollection_ListAllInCollection(t *testing.T) {
 
     data := map[string]interface{}{"key": "val"}
     docBytes, _ := json.Marshal(data)
-    dbCollection.UpsertDocument("doc1", docBytes)
+    dbCollection.UpsertDocument("doc1", docBytes, "tester")
 
     docs := dbCollection.ListAllInCollection()
     if len(docs) != 1 {
@@ -80,7 +80,7 @@ func TestCollection_GetChildByName(t *testing.T) {
     dbCollection := root.CreateDatabaseCollection("database")
     data := map[string]interface{}{"key": 123}
     docBytes, _ := json.Marshal(data)
-    dbCollection.UpsertDocument("doc1", docBytes)
+    dbCollection.UpsertDocument("doc1", docBytes, "tester")
 
     doc, ok := dbCollection.GetChildByName("doc1")
     if !ok {
@@ -106,13 +106,13 @@ func TestCollection_GetPath(t *testing.T) {
 func TestCollection_UpsertDocument_ReplacedFlag(t *testing.T) {
     dbCollection := root.CreateDatabaseCollection("database")
     data1 := []byte(`{"a":1}`)
-    _, replaced := dbCollection.UpsertDocument("doc1", data1)
+    _, replaced := dbCollection.UpsertDocument("doc1", data1, "tester")
     if replaced {
         t.Error("First upsert of a document should not replace")
     }
 
     data2 := []byte(`{"a":2}`)
-    _, replaced = dbCollection.UpsertDocument("doc1", data2)
+    _, replaced = dbCollection.UpsertDocument("doc1", data2, "tester")
     if !replaced {
         t.Error("Second upsert of the same document should replace")
     }

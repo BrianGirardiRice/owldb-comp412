@@ -87,8 +87,8 @@ type Document struct {
 	meta       Meta
 }
 
-// Document constructor — supply JSON data
-func NewDocument(path string, doc []byte) *Document {
+// Document constructor — supply JSON data and the creating user
+func NewDocument(path string, doc []byte, creator string) *Document {
 	// TODO: We should probably be doing this under the context of an authenticated user,
 	//  rather than passing the createdBy as a parameter.
 	res := &Document{
@@ -99,13 +99,24 @@ func NewDocument(path string, doc []byte) *Document {
 		schemaData: make(map[string]interface{}),
 		// TODO: Fill in default metadata
 		meta: Meta{
-			createdBy:      "",
+			createdBy:      creator,
 			createdAt:      time.Now().UnixMilli(),
-			lastModifiedBy: "",
+			lastModifiedBy: creator,
 			lastModifiedAt: time.Now().UnixMilli(),
 		},
 	}
 	return res
+}
+
+// UpdateContent updates the document bytes and metadata for the modifying user.
+func (d *Document) UpdateContent(newDoc []byte, user string) (replaced bool) {
+	d.mtx.Lock()
+	defer d.mtx.Unlock()
+	replaced = len(d.doc) != 0
+	d.doc = newDoc
+	d.meta.lastModifiedBy = user
+	d.meta.lastModifiedAt = time.Now().UnixMilli()
+	return replaced
 }
 
 // Adds one pair of schema field and data

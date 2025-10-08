@@ -4,6 +4,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -11,7 +12,9 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/auth"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/http_server"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -24,6 +27,9 @@ func main() {
 	// Your code goes here.
 	var jsonSchemaFilename string
 
+	store := auth.NewTokenStorage()
+	authSvc := auth.NewAuthService(store)
+
 	portFlag := flag.Int("p", 3318, "Port to listen on (default 3318)")
 	flag.StringVar(&jsonSchemaFilename, "s", "", "JSON schema file name")
 	tokenFlag := flag.String("t", "", "Token file name")
@@ -33,6 +39,40 @@ func main() {
 	if jsonSchemaFilename == "" {
 		slog.Error("Error: -s <JSON schema file name> is required")
 		os.Exit(2)
+	}
+
+	//Load and parse token file if not empty
+	if *tokenFlag != "" {
+		slog.Info("Loading tokens:", "tokens", *tokenFlag)
+
+		data, err := os.ReadFile(*tokenFlag)
+		if err != nil {
+			slog.Error("Unable to read token file", "file", *tokenFlag, "error", err)
+			os.Exit(2)
+		}
+
+		var tokens map[string]string
+		if err := json.Unmarshal(data, &tokens); err != nil {
+			slog.Error("Invalid token JSON", "error", err)
+			os.Exit(2)
+		}
+
+		//Install tokens with expiry 24 hours from now
+		expiry := time.Now().UTC().Add(24 * time.Hour)
+		for user, token := range tokens {
+
+			//Empty user or token are not allowed
+			if token == "" || user == "" {
+				slog.Warn("Skipping empty user or token", "user", user)
+				continue
+			}
+			// Try to save the token
+			if err := store.Save(token, user, expiry); err != nil {
+				slog.Warn("Could not install token", "user", user, "error", err)
+			} else {
+				slog.Info("Installed token for user", "user", user)
+			}
+		}
 	}
 
 	slog.Info("Flags", "port", *portFlag, "-s", jsonSchemaFilename, "-t", *tokenFlag)
@@ -47,8 +87,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Your code goes here.
-	handler := http_server.New(sch)
+	handler := http_server.New(sch, authSvc)
 
 	port = *portFlag
 	server.Addr = fmt.Sprintf("%s%d", "localhost:", port)
