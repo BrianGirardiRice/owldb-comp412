@@ -2,12 +2,15 @@ package http_server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/jsondata"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // This package describes HTTP operations as it relates to Documents in our database, calling
@@ -16,11 +19,12 @@ import (
 // Handler is a wrapper to hold extra context — in this case, the database.RootDocument of the DB.
 // This will make it easier to test and avoids the use of a singleton / global variable for the root.
 type Handler struct {
-	root *database.RootDocument
+	root   *database.RootDocument
+	schema *jsonschema.Schema
 }
 
-func NewHandler(root *database.RootDocument) *Handler {
-	return &Handler{root: root}
+func NewHandler(root *database.RootDocument, schema *jsonschema.Schema) *Handler {
+	return &Handler{root: root, schema: schema}
 }
 
 // GetAllDocumentsFromCollection fetches all documents in the specified database
@@ -230,6 +234,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	pathPartsToParent := parts[2 : path_len-1]
 	parent, err := database.TraversePath(db, pathPartsToParent)
 	if err != nil {
+		slog.Error("TraversePath failed", "requested_path", "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
 	}
@@ -253,6 +258,23 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 			// handle error
 			return
 		}
+
+		// Per the requirements, unmarshal the data into JSONValue to validate it.
+		var docValue jsondata.JSONValue
+		if err := json.Unmarshal(bytes, &docValue); err != nil {
+			slog.Error("failed to unmarshal document for validation", "error", err)
+			http.Error(w, `{"error": "invalid JSON format"}`, http.StatusBadRequest)
+			return
+		}
+
+		// Validate the document against the provided schema.
+		if err := docValue.Validate(h.schema); err != nil {
+			slog.Error("document failed schema validation", "error", err)
+			validationErr := fmt.Sprintf(`{"error": "document failed validation: %s"}`, err)
+			http.Error(w, validationErr, http.StatusBadRequest)
+			return
+		}
+
 		document, replaced := collection.UpsertDocument(fileName, bytes)
 		response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + document.GetPath()})
 		if replaced {

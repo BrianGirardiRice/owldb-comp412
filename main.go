@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/http_server"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 func main() {
@@ -21,20 +22,33 @@ func main() {
 	var err error
 
 	// Your code goes here.
-	handler := http_server.New()
+	var jsonSchemaFilename string
 
 	portFlag := flag.Int("p", 3318, "Port to listen on (default 3318)")
-	schemaFlag := flag.String("s", "", "JSON schema file name")
+	flag.StringVar(&jsonSchemaFilename, "s", "", "JSON schema file name")
 	tokenFlag := flag.String("t", "", "Token file name")
 
 	flag.Parse()
 
-	if *schemaFlag == "" {
+	if jsonSchemaFilename == "" {
 		slog.Error("Error: -s <JSON schema file name> is required")
 		os.Exit(2)
 	}
 
-	slog.Info("Flags", "port", *portFlag, "-s", *schemaFlag, "-t", *tokenFlag)
+	slog.Info("Flags", "port", *portFlag, "-s", jsonSchemaFilename, "-t", *tokenFlag)
+
+	// Create a JSON Schema compiler
+	compiler := jsonschema.NewCompiler()
+
+	// Compile JSON schema
+	sch, err := compiler.Compile(jsonSchemaFilename)
+	if err != nil {
+		slog.Error("Failed to compile schema", "error", err)
+		os.Exit(1)
+	}
+
+	// Your code goes here.
+	handler := http_server.New(sch)
 
 	port = *portFlag
 	server.Addr = fmt.Sprintf("%s%d", "localhost:", port)
