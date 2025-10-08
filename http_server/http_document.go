@@ -220,6 +220,10 @@ func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
 	w.Write(response)
 }
 
+func (h *Handler) PatchDocument(w http.ResponseWriter, r *http.Request) {
+
+}
+
 func (h *Handler) DeleteDocument(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	path := r.URL.Path
