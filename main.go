@@ -21,6 +21,7 @@ func main() {
 	var port int
 	var err error
 
+	// Your code goes here.
 	var jsonSchemaFilename string
 
 	portFlag := flag.Int("p", 3318, "Port to listen on (default 3318)")

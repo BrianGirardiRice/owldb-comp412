@@ -12,6 +12,8 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
+// New creates a new http.Handler. You must pass it a schema parameter, to which all uploaded JSON
+// documents will be validated against.
 func New(schema *jsonschema.Schema) http.Handler {
 	//Setting up logger
 	logOpts := &logger.PrettyHandlerOptions{
