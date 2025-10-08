@@ -11,6 +11,7 @@ import (
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/logger"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 type Auth interface {
@@ -19,8 +20,9 @@ type Auth interface {
 	ValidateToken(token string) (string, bool)
 }
 
-func New(auth Auth) http.Handler {
-
+// New creates a new http.Handler. You must pass it a schema parameter, to which all uploaded JSON
+// documents will be validated against. You also pass it an auth.
+func New(schema *jsonschema.Schema, auth Auth) http.Handler {
 	//Setting up logger
 	logOpts := &logger.PrettyHandlerOptions{
 		Level:    slog.LevelDebug, // log level you want
@@ -34,7 +36,7 @@ func New(auth Auth) http.Handler {
 	// TODO: Should this go here? Or in main.go?
 	// Initialize root of OwlDB
 	root := database.NewRootDocument()
-	h := NewHandler(root, auth)
+	h := NewHandler(root, schema, auth)
 
 	/*// DEBUG for testing
 	data := map[string]string{"bob": "yay"}
@@ -46,9 +48,10 @@ func New(auth Auth) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("PUT /v1/{database}", h.CreateDatabase)
-	mux.HandleFunc("GET /v1/{database}/", h.GetAllDocumentsFromCollection)
-	mux.HandleFunc("PUT /v1/{database}/{documentPath}", h.UploadDocument)
-	mux.HandleFunc("GET /v1/{database}/{documentPath}", h.GetDocument)
+	mux.HandleFunc("PUT /v1/{database}/{path...}", h.Upload)
+	mux.HandleFunc("GET /v1/{database}/{path...}", h.Get)
+	mux.HandleFunc("DELETE /v1/{database}", h.DeleteDatabase)
+	mux.HandleFunc("DELETE /v1/{database}/{documentPath...}", h.Delete)
 	mux.HandleFunc("POST /auth", h.auth.Login)
 	mux.HandleFunc("DELETE /auth", h.auth.Logout)
 

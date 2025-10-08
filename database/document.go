@@ -2,6 +2,7 @@ package database
 
 import (
 	"encoding/json"
+	"fmt"
 	"sync"
 	"time"
 	//"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
@@ -41,6 +42,17 @@ func (d *RootDocument) CreateDatabaseCollection(name string) *Collection {
 	newCollection := newCollection("") // Path is empty string for top-level databases.
 	d.children[name] = newCollection
 	return newCollection
+}
+
+// DeleteDatabaseCollection removes a child Collection with the specified name from the root.
+func (d *RootDocument) DeleteDatabaseCollection(name string) (deleted bool) {
+	d.mtx.Lock()
+	defer d.mtx.Unlock()
+	if _, exists := d.children[name]; exists {
+		delete(d.children, name)
+		return true
+	}
+	return false
 }
 
 type Meta struct {
@@ -151,4 +163,31 @@ func (d *Document) MarshalJSON() ([]byte, error) {
 	}
 
 	return json.Marshal(ed)
+}
+
+// InsertCollectionIfNotExists returns an error if the collection with name `name` already exists. Otherwise, inserts the new
+//
+//	collection.
+func (d *Document) InsertCollectionIfNotExists(name string) (c *Collection, err error) {
+	_, exists := d.GetChildCollectionByName(name)
+	// Returns an error if the collection with name `name` already exists.
+	if exists {
+		return nil, fmt.Errorf("collection already exists: %v", name)
+	}
+	d.mtx.Lock()
+	defer d.mtx.Unlock()
+	collection := newCollection(d.path + "/" + name)
+	d.children[name] = collection
+
+	return collection, nil
+}
+
+func (d *Document) DeleteCollection(name string) (deleted bool, err error) {
+	d.mtx.Lock()
+	defer d.mtx.Unlock()
+	if _, exists := d.children[name]; exists {
+		delete(d.children, name)
+		return true, nil
+	}
+	return false, nil
 }
