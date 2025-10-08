@@ -1,0 +1,168 @@
+package http_server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+// Helper: compile a schema file located under the repo
+func compileSchemaFromFile(t *testing.T, relPath string) *jsonschema.Schema {
+	t.Helper()
+
+	compiler := jsonschema.NewCompiler()
+	sch, err := compiler.Compile(relPath)
+	if err != nil {
+		t.Fatalf("failed to compile schema %s: %v", relPath, err)
+	}
+	return sch
+}
+
+// Helper: read a test data file into a string
+func readDataFile(t *testing.T, relPath string) string {
+	t.Helper()
+	b, err := os.ReadFile(relPath)
+	if err != nil {
+		t.Fatalf("failed to read data file %s: %v", relPath, err)
+	}
+	return string(b)
+}
+
+func TestOptionsMiddlewareWithHttpServerNew(t *testing.T) {
+	// Assume test_files/schemas/schema1.json exists
+	sch := compileSchemaFromFile(t, "../test_files/schemas/schema1.json")
+
+	// Create the top-level http.Handler from http_server.New(schema)
+	topHandler := New(sch)
+
+	req := httptest.NewRequest(http.MethodOptions, "/v1/some-db/some-doc", nil)
+	rec := httptest.NewRecorder()
+
+	topHandler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d; body=%s", http.StatusOK, rec.Code, rec.Body.String())
+	}
+	if allow := rec.Header().Get("Allow"); allow == "" || !strings.Contains(allow, "GET") {
+		t.Fatalf("expected Allow header to contain GET, got %q", allow)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Fatalf("expected Access-Control-Allow-Origin '*', got %q", got)
+	}
+}
+
+// End-to-end happy path using compiled schema and your test_files:
+// - Create a database
+// - Upload a document (data1.json against schema1.json)
+// - List all documents and ensure the uploaded JSON is present
+// - Delete the document and verify listing is empty again
+func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
+	// Compile schema1.json (matches data1.json)
+	schema := compileSchemaFromFile(t, "../test_files/schemas/schema1.json")
+
+	// Create a fresh database root and use the Handler directly for deterministic behavior
+	root := database.NewRootDocument()
+	h := NewHandler(root, schema)
+
+	// Create database: PUT /v1/mydb
+	recCreate := httptest.NewRecorder()
+	reqCreate := httptest.NewRequest(http.MethodPut, "/v1/mydb", nil)
+	h.CreateDatabase(recCreate, reqCreate)
+	if recCreate.Code != http.StatusCreated {
+		t.Fatalf("CreateDatabase: expected %d got %d; body=%s", http.StatusCreated, recCreate.Code, recCreate.Body.String())
+	}
+
+	// Upload document using data1.json
+	jsonBody := readDataFile(t, "../test_files/data/data1.json")
+	recUpload := httptest.NewRecorder()
+	reqUpload := httptest.NewRequest(http.MethodPut, "/v1/mydb/doc1", strings.NewReader(jsonBody))
+	h.Upload(recUpload, reqUpload)
+
+	if recUpload.Code != http.StatusCreated {
+		t.Fatalf("UploadDocument: expected %d got %d; body=%s", http.StatusCreated, recUpload.Code, recUpload.Body.String())
+	}
+	var upResp map[string]string
+	if err := json.Unmarshal(recUpload.Body.Bytes(), &upResp); err != nil {
+		t.Fatalf("UploadDocument: response not JSON: %v", err)
+	}
+	if uri, ok := upResp["uri"]; !ok || !strings.Contains(uri, "/v1/mydb") {
+		t.Fatalf("UploadDocument: unexpected uri: %v", upResp)
+	}
+
+	// List documents: GET /v1/mydb/
+	recList := httptest.NewRecorder()
+	reqList := httptest.NewRequest(http.MethodGet, "/v1/mydb/", nil)
+	h.GetAllDocumentsFromCollection(recList, reqList)
+	if recList.Code != http.StatusOK {
+		t.Fatalf("GetAllDocumentsFromCollection: expected %d got %d; body=%s", http.StatusOK, recList.Code, recList.Body.String())
+	}
+
+	// Ensure uploaded content appears in list. Because documents are marshaled, we compare JSON
+	// by unmarshalling the returned array and ensuring it has at least one entry.
+	var listed []json.RawMessage
+	if err := json.Unmarshal(recList.Body.Bytes(), &listed); err != nil {
+		t.Fatalf("GetAllDocumentsFromCollection: returned body is not JSON array: %v; body=%s", err, recList.Body.String())
+	}
+	if len(listed) == 0 {
+		t.Fatalf("expected at least one document in list; got 0")
+	}
+
+	// Delete document: DELETE /v1/mydb/doc1
+	recDel := httptest.NewRecorder()
+	reqDel := httptest.NewRequest(http.MethodDelete, "/v1/mydb/doc1", nil)
+	h.Delete(recDel, reqDel)
+	if recDel.Code != http.StatusNoContent {
+		t.Fatalf("DeleteDocument: expected %d got %d; body=%s", http.StatusCreated, recDel.Code, recDel.Body.String())
+	}
+
+	// After deletion, listing should be empty again
+	recAfter := httptest.NewRecorder()
+	reqAfter := httptest.NewRequest(http.MethodGet, "/v1/mydb/", nil)
+	h.GetAllDocumentsFromCollection(recAfter, reqAfter)
+	if recAfter.Code != http.StatusOK {
+		t.Fatalf("GetAllDocumentsFromCollection after delete: expected %d got %d; body=%s", http.StatusOK, recAfter.Code, recAfter.Body.String())
+	}
+	var listedAfter []json.RawMessage
+	if err := json.Unmarshal(recAfter.Body.Bytes(), &listedAfter); err != nil {
+		t.Fatalf("GetAllDocumentsFromCollection after delete returned bad JSON: %v", err)
+	}
+	if len(listedAfter) != 0 {
+		t.Fatalf("expected 0 documents after delete; got %d", len(listedAfter))
+	}
+}
+
+// Test that uploading JSON that does NOT satisfy the schema returns a 400 Bad Request.
+// We intentionally compile schema1.json but upload data from data2.json (which — per your note —
+// corresponds to schema2.json, so it should fail validation against schema1.json).
+func TestUploadDocument_ValidationFailure(t *testing.T) {
+	schema1 := compileSchemaFromFile(t, "../test_files/schemas/schema1.json")
+
+	root := database.NewRootDocument()
+	h := NewHandler(root, schema1)
+
+	// create db
+	recCreate := httptest.NewRecorder()
+	reqCreate := httptest.NewRequest(http.MethodPut, "/v1/valdberr", nil)
+	h.CreateDatabase(recCreate, reqCreate)
+	if recCreate.Code != http.StatusCreated {
+		t.Fatalf("CreateDatabase: expected %d got %d", http.StatusCreated, recCreate.Code)
+	}
+
+	// read data2.json (which should be valid for schema2.json but NOT for schema1.json)
+	badJSON := readDataFile(t, "../test_files/data/data2.json")
+
+	recUpload := httptest.NewRecorder()
+	reqUpload := httptest.NewRequest(http.MethodPut, "/v1/valdberr/docX", strings.NewReader(badJSON))
+	h.Upload(recUpload, reqUpload)
+
+	// Expect validation failure -> 400 Bad Request
+	if recUpload.Code != http.StatusBadRequest {
+		t.Fatalf("expected validation failure with status %d, got %d; body=%s", http.StatusBadRequest, recUpload.Code, recUpload.Body.String())
+	}
+}
