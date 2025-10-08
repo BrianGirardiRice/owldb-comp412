@@ -234,7 +234,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	pathPartsToParent := parts[2 : path_len-1]
 	parent, err := database.TraversePath(db, pathPartsToParent)
 	if err != nil {
-		slog.Error("TraversePath failed", "requested_path", "error", err)
+		slog.Error("TraversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
 	}
