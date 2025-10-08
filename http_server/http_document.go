@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/jsondata"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // This package describes HTTP operations as it relates to Documents in our database, calling
@@ -17,11 +19,12 @@ import (
 // Handler is a wrapper to hold extra context — in this case, the database.RootDocument of the DB.
 // This will make it easier to test and avoids the use of a singleton / global variable for the root.
 type Handler struct {
-	root *database.RootDocument
+	root   *database.RootDocument
+	schema *jsonschema.Schema
 }
 
-func NewHandler(root *database.RootDocument) *Handler {
-	return &Handler{root: root}
+func NewHandler(root *database.RootDocument, schema *jsonschema.Schema) *Handler {
+	return &Handler{root: root, schema: schema}
 }
 
 // GetAllDocumentsFromCollection fetches all documents in the specified database
@@ -186,7 +189,22 @@ func (h *Handler) UploadDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// TODO: We're going to want to check this against the schema
+	// Per the requirements, unmarshal the data into JSONValue to validate it.
+	var docValue jsondata.JSONValue
+	if err := json.Unmarshal(bytes, &docValue); err != nil {
+		slog.Error("failed to unmarshal document for validation", "error", err)
+		http.Error(w, `{"error": "invalid JSON format"}`, http.StatusBadRequest)
+		return
+	}
+
+	// Validate the document against the provided schema.
+	if err := docValue.Validate(h.schema); err != nil {
+		slog.Error("document failed schema validation", "error", err)
+		validationErr := fmt.Sprintf(`{"error": "document failed validation: %s"}`, err)
+		http.Error(w, validationErr, http.StatusBadRequest)
+		return
+	}
+
 	// Upsert our document into the collection!
 	document, replaced := collection.UpsertDocument(documentName, bytes)
 

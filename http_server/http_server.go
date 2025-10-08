@@ -9,10 +9,12 @@ import (
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/logger"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-func New() http.Handler {
-
+// New creates a new http.Handler. You must pass it a schema parameter, to which all uploaded JSON
+// documents will be validated against.
+func New(schema *jsonschema.Schema) http.Handler {
 	//Setting up logger
 	logOpts := &logger.PrettyHandlerOptions{
 		Level:    slog.LevelDebug, // log level you want
@@ -26,7 +28,7 @@ func New() http.Handler {
 	// TODO: Should this go here? Or in main.go?
 	// Initialize root of OwlDB
 	root := database.NewRootDocument()
-	h := NewHandler(root)
+	h := NewHandler(root, schema)
 
 	/*// DEBUG for testing
 	data := map[string]string{"bob": "yay"}
