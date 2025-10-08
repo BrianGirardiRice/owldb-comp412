@@ -50,8 +50,6 @@ func (c *Collection) UpsertDocument(name string, doc []byte, user string) (d *Do
 	
 	existing, exists := c.children[name]
 	if exists {
-		// keep collection lock for map safety while we access existing
-		c.mtx.Unlock()
 		replaced = existing.UpdateContent(doc, user)
 		return existing, replaced
 	}
