@@ -100,6 +100,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		// Getting All Documents in Collection
 		// We need to Marshal each document, and then append them all to a list
 		// json.RawMessage is basically []byte but doesn't get double encoded
+		// TODO: Let's make this of type JSONValue instead ?
 		allDocs := make([]json.RawMessage, 0)
 		for _, doc := range collection.ListAllInCollection() {
 			marshalled, err := doc.MarshalJSON()
