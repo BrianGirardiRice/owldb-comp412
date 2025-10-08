@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/auth"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -39,7 +40,10 @@ func TestOptionsMiddlewareWithHttpServerNew(t *testing.T) {
 	sch := compileSchemaFromFile(t, "../test_files/schemas/schema1.json")
 
 	// Create the top-level http.Handler from http_server.New(schema)
-	topHandler := New(sch)
+	// TODO: Are we allowed to import auth in test?
+	store := auth.NewTokenStorage()
+	authSvc := auth.NewAuthService(store)
+	topHandler := New(sch, authSvc)
 
 	req := httptest.NewRequest(http.MethodOptions, "/v1/some-db/some-doc", nil)
 	rec := httptest.NewRecorder()
@@ -68,7 +72,9 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 
 	// Create a fresh database root and use the Handler directly for deterministic behavior
 	root := database.NewRootDocument()
-	h := NewHandler(root, schema)
+	store := auth.NewTokenStorage()
+	authSvc := auth.NewAuthService(store)
+	h := NewHandler(root, schema, authSvc)
 
 	// Create database: PUT /v1/mydb
 	recCreate := httptest.NewRecorder()
@@ -144,7 +150,9 @@ func TestUploadDocument_ValidationFailure(t *testing.T) {
 	schema1 := compileSchemaFromFile(t, "../test_files/schemas/schema1.json")
 
 	root := database.NewRootDocument()
-	h := NewHandler(root, schema1)
+	store := auth.NewTokenStorage()
+	authSvc := auth.NewAuthService(store)
+	h := NewHandler(root, schema1, authSvc)
 
 	// create db
 	recCreate := httptest.NewRecorder()

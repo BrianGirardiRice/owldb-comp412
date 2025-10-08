@@ -87,7 +87,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Your code goes here.
 	handler := http_server.New(sch, authSvc)
 
 	port = *portFlag
