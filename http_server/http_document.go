@@ -267,13 +267,12 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 
 	} else if isDocument {
 		// Parent is a Document. Uploading collection.
-		_, exists := document.GetChildCollectionByName(fileName)
 		if exists {
 			slog.Error("Error uploading collection: already exists", "requested_path", trimmed_path, "collection_name", fileName)
 			http.Error(w, "Collection already exists at this path.", http.StatusBadRequest)
 			return
 		}
-		collection, _ := document.UpsertCollection(fileName)
+		collection, _ := document.InsertCollectionIfNotExists(fileName)
 		response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + collection.GetPath()})
 		w.WriteHeader(http.StatusCreated)
 		w.Write(response)
