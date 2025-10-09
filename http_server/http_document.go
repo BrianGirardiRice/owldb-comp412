@@ -66,25 +66,31 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		// We need to Marshal each document, and then append them all to a list
 		// json.RawMessage is basically []byte but doesn't get double encoded
 		// TODO: Let's make this of type JSONValue instead ?
-		allDocs := make([]json.RawMessage, 0)
-		for _, doc := range collection.ListAllInCollection() {
+		allDocsJson := make([]json.RawMessage, 0)
+		docs, err := collection.ListAllInCollection()
+		if err != nil {
+			slog.Error("Get: error listing all docs in collection", "error", err)
+			http.Error(w, `"internal server error"`, http.StatusInternalServerError)
+			return
+		}
+		for _, doc := range docs {
 			marshalled, err := doc.MarshalJSON()
 			if err != nil {
-				slog.Error("GetAllDocuments: error marshaling documents", "error", err)
+				slog.Error("Get: error marshaling documents", "error", err)
 				http.Error(w, `"internal server error"`, http.StatusInternalServerError)
 				return
 			}
-			allDocs = append(allDocs, marshalled)
+			allDocsJson = append(allDocsJson, marshalled)
 		}
 
-		encoded, err := json.Marshal(allDocs)
+		encoded, err := json.Marshal(allDocsJson)
 		if err != nil {
-			slog.Error("GetAllDocuments: error marshaling documents", "error", err)
+			slog.Error("Get: error marshaling documents", "error", err)
 			http.Error(w, `"internal server error"`, http.StatusInternalServerError)
 			return
 		}
 
-		slog.Info("GetAllDocuments: success")
+		slog.Info("Get: success")
 		w.WriteHeader(http.StatusOK)
 		w.Write(encoded)
 	} else if isDocument {

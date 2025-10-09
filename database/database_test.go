@@ -16,24 +16,34 @@ func TestMain(m *testing.M) {
 
 func TestCollection_UpsertDocument(t *testing.T) {
 	dbCollection := root.CreateDatabaseCollection("database")
-	if dbCollection.children == nil {
+	allDocs, err := dbCollection.ListAllInCollection()
+	if err != nil {
+		t.Error(err)
+	}
+	if allDocs == nil {
 		t.Error("Children of Collection should not be nil — should be empty")
 	}
-	if len(dbCollection.children) != 0 {
+	if len(allDocs) != 0 {
 		t.Error("DB children should be empty")
 	}
 
 	data := map[string]interface{}{"field 1": "value 1", "field 2": 2, "field 3": map[string]interface{}{"sub-value1": true}}
 	marshalled, _ := json.Marshal(data)
 
-    dbCollection.UpsertDocument("document1", marshalled, "tester")
+	dbCollection.UpsertDocument("document1", marshalled, "tester")
 
-	if len(dbCollection.children) != 1 {
+	allDocs, err = dbCollection.ListAllInCollection()
+	if err != nil {
+		t.Error(err)
+	}
+	if len(allDocs) != 1 {
 		t.Error("DB children should have length 1")
 	}
 
-	// We should not ever use children like this in production — only going low-level for testing
-	document := dbCollection.children["document1"]
+	document, exists := dbCollection.GetChildByName("document1")
+	if !exists {
+		t.Error("Document does not exist, but should")
+	}
 	if document.path != "/document1" {
 		t.Error("Path is wrong", document.path)
 	}
@@ -61,59 +71,67 @@ func TestCollection_UpsertDocument(t *testing.T) {
 }
 
 func TestCollection_ListAllInCollection(t *testing.T) {
-    dbCollection := root.CreateDatabaseCollection("database")
-    if len(dbCollection.ListAllInCollection()) != 0 {
-        t.Error("Expected empty list in new collection")
-    }
+	dbCollection := root.CreateDatabaseCollection("database")
 
-    data := map[string]interface{}{"key": "val"}
-    docBytes, _ := json.Marshal(data)
-    dbCollection.UpsertDocument("doc1", docBytes, "tester")
+	allDocs, err := dbCollection.ListAllInCollection()
+	if err != nil {
+		t.Error(err)
+	}
+	if len(allDocs) != 0 {
+		t.Error("Expected empty list in new collection")
+	}
 
-    docs := dbCollection.ListAllInCollection()
-    if len(docs) != 1 {
-        t.Error("Expected list length 1 after upsert")
-    }
+	data := map[string]interface{}{"key": "val"}
+	docBytes, _ := json.Marshal(data)
+	dbCollection.UpsertDocument("doc1", docBytes, "tester")
+
+	allDocs, err = dbCollection.ListAllInCollection()
+	if err != nil {
+		t.Error(err)
+	}
+	if len(allDocs) != 1 {
+		t.Error("Expected list length 1 after upsert")
+	}
 }
 
 func TestCollection_GetChildByName(t *testing.T) {
-    dbCollection := root.CreateDatabaseCollection("database")
-    data := map[string]interface{}{"key": 123}
-    docBytes, _ := json.Marshal(data)
-    dbCollection.UpsertDocument("doc1", docBytes, "tester")
+	dbCollection := root.CreateDatabaseCollection("database")
+	data := map[string]interface{}{"key": 123}
+	docBytes, _ := json.Marshal(data)
+	dbCollection.UpsertDocument("doc1", docBytes, "tester")
 
-    doc, ok := dbCollection.GetChildByName("doc1")
-    if !ok {
-        t.Error("Expected to find doc1")
-    }
-    if doc.GetPath() != "/doc1" {
-        t.Errorf("Wrong path, got %s", doc.GetPath())
-    }
+	doc, ok := dbCollection.GetChildByName("doc1")
+	if !ok {
+		t.Error("Expected to find doc1")
+	}
+	if doc.GetPath() != "/doc1" {
+		t.Errorf("Wrong path, got %s", doc.GetPath())
+	}
 
-    _, ok = dbCollection.GetChildByName("nonexistent")
-    if ok {
-        t.Error("Did not expect to find nonexistent doc")
-    }
+	_, ok = dbCollection.GetChildByName("nonexistent")
+	if ok {
+		t.Error("Did not expect to find nonexistent doc")
+	}
 }
 
 func TestCollection_GetPath(t *testing.T) {
-    dbCollection := root.CreateDatabaseCollection("database")
-    if dbCollection.GetPath() != "" {
-        t.Error("Top-level collection path should be empty string")
-    }
+	dbCollection := root.CreateDatabaseCollection("database")
+	if dbCollection.GetPath() != "" {
+		t.Error("Top-level collection path should be empty string")
+	}
 }
 
 func TestCollection_UpsertDocument_ReplacedFlag(t *testing.T) {
-    dbCollection := root.CreateDatabaseCollection("database")
-    data1 := []byte(`{"a":1}`)
-    _, replaced := dbCollection.UpsertDocument("doc1", data1, "tester")
-    if replaced {
-        t.Error("First upsert of a document should not replace")
-    }
+	dbCollection := root.CreateDatabaseCollection("database")
+	data1 := []byte(`{"a":1}`)
+	_, replaced := dbCollection.UpsertDocument("doc1", data1, "tester")
+	if replaced {
+		t.Error("First upsert of a document should not replace")
+	}
 
-    data2 := []byte(`{"a":2}`)
-    _, replaced = dbCollection.UpsertDocument("doc1", data2, "tester")
-    if !replaced {
-        t.Error("Second upsert of the same document should replace")
-    }
+	data2 := []byte(`{"a":2}`)
+	_, replaced = dbCollection.UpsertDocument("doc1", data2, "tester")
+	if !replaced {
+		t.Error("Second upsert of the same document should replace")
+	}
 }
