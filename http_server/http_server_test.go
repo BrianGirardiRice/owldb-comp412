@@ -104,7 +104,7 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 	// List documents: GET /v1/mydb/
 	recList := httptest.NewRecorder()
 	reqList := httptest.NewRequest(http.MethodGet, "/v1/mydb/", nil)
-	h.GetAllDocumentsFromCollection(recList, reqList)
+	h.Get(recList, reqList)
 	if recList.Code != http.StatusOK {
 		t.Fatalf("GetAllDocumentsFromCollection: expected %d got %d; body=%s", http.StatusOK, recList.Code, recList.Body.String())
 	}
@@ -130,7 +130,7 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 	// After deletion, listing should be empty again
 	recAfter := httptest.NewRecorder()
 	reqAfter := httptest.NewRequest(http.MethodGet, "/v1/mydb/", nil)
-	h.GetAllDocumentsFromCollection(recAfter, reqAfter)
+	h.Get(recAfter, reqAfter)
 	if recAfter.Code != http.StatusOK {
 		t.Fatalf("GetAllDocumentsFromCollection after delete: expected %d got %d; body=%s", http.StatusOK, recAfter.Code, recAfter.Body.String())
 	}
