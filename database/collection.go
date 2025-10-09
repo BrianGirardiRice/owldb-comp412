@@ -71,41 +71,6 @@ func (c *Collection) UpsertDocument(name string, doc []byte, user string) (d *Do
 	return document, false
 }
 
-// GetDocumentInCollection gets a document you want to find in a collection by the relative path
-// func (c *Collection) GetDocumentInCollection(documentPath string) *Document {
-// 	//split the document's path
-// 	parts := strings.Split(documentPath, "/")
-
-// 	//start in the collection
-// 	currCollection := c
-// 	var currDoc *Document
-
-// 	for i := 0; i < len(parts); i++ {
-// 		if i%2 == 0 {
-// 			if currCollection.path != parts[i] {
-// 				return nil
-// 			}
-// 		} else {
-// 			doc, ok := currCollection.GetChildByName(parts[i])
-// 			if !ok {
-// 				return nil
-// 			}
-// 			currDoc = doc
-
-// 			if i+1 < len(parts) {
-// 				nextCollectionName := parts[i+1]
-// 				nextCollection, ok := doc.GetChildCollectionByName(nextCollectionName)
-// 				if !ok {
-// 					return nil
-// 				}
-// 				currCollection = nextCollection
-// 			}
-// 		}
-// 	}
-
-// 	return currDoc
-// }
-
 // DeleteDocument removes a Document from the Collection by name.
 // It returns true if a document was deleted, and nil error for API consistency.
 func (c *Collection) DeleteDocument(name string) (deleted bool, err error) {
