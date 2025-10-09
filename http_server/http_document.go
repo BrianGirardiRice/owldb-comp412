@@ -32,53 +32,6 @@ func NewHandler(root *database.RootDocument, schema *jsonschema.Schema, auth Aut
 	return &Handler{root: root, schema: schema, auth: auth}
 }
 
-// GetAllDocumentsFromCollection handles GET requests that retrieve all documents
-// from a inner collection or a top-level collection (database).
-// Returns a JSON array of all documents.
-// func (h *Handler) GetAllDocumentsFromCollection(w http.ResponseWriter, r *http.Request) {
-// 	w.Header().Set("Access-Control-Allow-Origin", "*")
-// 	w.Header().Set("Content-Type", "application/json")
-
-// 	path := r.URL.Path
-// 	trimmed_path := strings.Trim(path, "/")
-// 	parts := strings.Split(trimmed_path, "/")
-// 	if len(parts) < 2 || parts[1] == "" {
-// 		http.Error(w, "No child collection specified in path.", http.StatusBadRequest)
-// 		return
-// 	}
-
-// 	databaseName := parts[1]
-// 	db, ok := h.root.GetChildCollectionByName(databaseName)
-// 	if !ok {
-// 		http.Error(w, "not found", http.StatusNotFound)
-// 		return
-// 	}
-
-// 	// We need to Marshal each document, and then append them all to a list
-// 	// json.RawMessage is basically []byte but doesn't get double encoded
-// 	allDocs := make([]json.RawMessage, 0)
-// 	for _, doc := range db.ListAllInCollection() {
-// 		marshalled, err := doc.MarshalJSON()
-// 		if err != nil {
-// 			slog.Error("GetAllDocuments: error marshaling documents", "error", err)
-// 			http.Error(w, `"internal server error"`, http.StatusInternalServerError)
-// 			return
-// 		}
-// 		allDocs = append(allDocs, marshalled)
-// 	}
-
-// 	encoded, err := json.Marshal(allDocs)
-// 	if err != nil {
-// 		slog.Error("GetAllDocuments: error marshaling documents", "error", err)
-// 		http.Error(w, `"internal server error"`, http.StatusInternalServerError)
-// 		return
-// 	}
-
-// 	slog.Info("GetAllDocuments: success")
-// 	w.WriteHeader(http.StatusOK)
-// 	w.Write(encoded)
-// }
-
 // Get handles GET requests for a specific path. Depending on the URL, it can
 // return a single document or all documents in a nested collection.
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
