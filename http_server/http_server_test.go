@@ -132,8 +132,8 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 	if err := json.Unmarshal(recList.Body.Bytes(), &listed); err != nil {
 		t.Fatalf("GetAllDocumentsFromCollection: returned body is not JSON array: %v; body=%s", err, recList.Body.String())
 	}
-	if len(listed) == 0 {
-		t.Fatalf("expected at least one document in list; got 0")
+	if len(listed) != 2 {
+		t.Fatalf("expected two documents in list; got %d", len(listed))
 	}
 
 	// Delete document: DELETE /v1/mydb/doc1
