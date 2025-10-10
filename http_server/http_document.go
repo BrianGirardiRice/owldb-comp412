@@ -4,6 +4,8 @@
 package http_server
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -133,9 +135,6 @@ func (h *Handler) CreateDatabase(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusCreated)
 	w.Write(response)
-
-	//Unsure if we should return a message or not
-	w.Write([]byte(`{"message": "Database created successfully."}`))
 }
 
 // DeleteDatabase permanently removes a top-level database and all its contents.
@@ -173,7 +172,7 @@ func (h *Handler) DeleteDatabase(w http.ResponseWriter, r *http.Request) {
 }
 
 // Uploads a new collection or document to the specified database at the specified path
-func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 
@@ -185,9 +184,9 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	databaseName := parts[1]
 	path_len := len(parts)
 	fileName := parts[path_len-1]
+	databaseName := parts[1]
 	db, ok := h.root.GetChildCollectionByName(databaseName)
 	if !ok {
 		http.Error(w, "containing collection/document does not exist", http.StatusNotFound)
@@ -201,6 +200,66 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
 	}
+	h.uploadHandler(w, r, parent, fileName, databaseName, trimmed_path)
+}
+
+func (h *Handler) Post(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json")
+
+	path := r.URL.Path
+	trimmed_path := strings.Trim(path, "/")
+	parts := strings.Split(trimmed_path, "/")
+	path_len := len(parts)
+	if path_len < 2 || parts[1] == "" {
+		http.Error(w, "No database name specified in path.", http.StatusBadRequest)
+		return
+	}
+	databaseName := parts[1]
+	db, ok := h.root.GetChildCollectionByName(databaseName)
+	if !ok {
+		http.Error(w, "containing collection/document does not exist", http.StatusNotFound)
+		return
+	}
+
+	var pathPartsToParent []string
+	if path_len == 2 {
+		pathPartsToParent = make([]string, 0)
+	} else {
+		pathPartsToParent = parts[2:]
+	}
+	parent, err := database.TraversePath(db, pathPartsToParent)
+	if err != nil {
+		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
+		return
+	}
+	parentCollection, isCollection := parent.(*database.Collection)
+	if !isCollection {
+		http.Error(w, "Attempting to post document to another document.", http.StatusBadRequest)
+		return
+	}
+
+	//Generate random name (32 bytes)
+	var fileName string
+	for {
+		randName, err := GenerateToken(32)
+		if err != nil {
+			http.Error(w, "Error generating name for document", http.StatusInternalServerError)
+			slog.Error("Post: error generating document name:")
+			return
+		}
+		_, exists := parentCollection.GetChildByName(fileName)
+		if !exists {
+			fileName = randName
+			break
+		}
+
+	}
+
+	h.uploadHandler(w, r, parent, fileName, databaseName, trimmed_path)
+}
+
+func (h *Handler) uploadHandler(w http.ResponseWriter, r *http.Request, parent interface{}, fileName string, databaseName string, trimmed_path string) {
 	collection, isCollection := parent.(*database.Collection)
 	document, isDocument := parent.(*database.Document)
 	if isCollection {
@@ -276,9 +335,6 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error: path does not lead to a valid document or collection.", http.StatusBadRequest)
 		return
 	}
-
-	// TODO: We're going to want to check this against the schema
-	// Upsert our document into the collection!
 }
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
@@ -350,4 +406,16 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	slog.Info("Delete: success")
 	w.WriteHeader(http.StatusNoContent)
 	w.Write(response)
+}
+
+// Rahul's GenerateToken, generates a URL-safe base64 encoded securely generated random token
+func GenerateToken(n int) (string, error) {
+	if n <= 0 {
+		n = 32
+	}
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }

@@ -63,7 +63,8 @@ func TestOptionsMiddlewareWithHttpServerNew(t *testing.T) {
 
 // End-to-end happy path using compiled schema and your test_files:
 // - Create a database
-// - Upload a document (data1.json against schema1.json)
+// - Upload a named document (PUT) (data1.json against schema1.json)
+// - Upload an auto-named document (POST)
 // - List all documents and ensure the uploaded JSON is present
 // - Delete the document and verify listing is empty again
 func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
@@ -84,21 +85,37 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 		t.Fatalf("CreateDatabase: expected %d got %d; body=%s", http.StatusCreated, recCreate.Code, recCreate.Body.String())
 	}
 
-	// Upload document using data1.json
+	// Upload named document using data1.json (PUT)
 	jsonBody := readDataFile(t, "../test_files/data/data1.json")
 	recUpload := httptest.NewRecorder()
 	reqUpload := httptest.NewRequest(http.MethodPut, "/v1/mydb/doc1", strings.NewReader(jsonBody))
-	h.Upload(recUpload, reqUpload)
+	h.Put(recUpload, reqUpload)
 
 	if recUpload.Code != http.StatusCreated {
 		t.Fatalf("UploadDocument: expected %d got %d; body=%s", http.StatusCreated, recUpload.Code, recUpload.Body.String())
 	}
 	var upResp map[string]string
 	if err := json.Unmarshal(recUpload.Body.Bytes(), &upResp); err != nil {
-		t.Fatalf("UploadDocument: response not JSON: %v", err)
+		t.Fatalf("UploadDocument (PUT): response not JSON: %v", err)
 	}
 	if uri, ok := upResp["uri"]; !ok || !strings.Contains(uri, "/v1/mydb") {
-		t.Fatalf("UploadDocument: unexpected uri: %v", upResp)
+		t.Fatalf("UploadDocument (PUT): unexpected uri: %v", upResp)
+	}
+
+	// Upload auto-named document: POST /v1/mydb/
+	recPost := httptest.NewRecorder()
+	reqPost := httptest.NewRequest(http.MethodPost, "/v1/mydb/", strings.NewReader(jsonBody))
+	h.Post(recPost, reqPost)
+
+	if recPost.Code != http.StatusCreated {
+		t.Fatalf("Upload (POST): expected %d got %d; body=%s", http.StatusCreated, recPost.Code, recPost.Body.String())
+	}
+	var postResp map[string]string
+	if err := json.Unmarshal(recUpload.Body.Bytes(), &postResp); err != nil {
+		t.Fatalf("Upload (POST): response not JSON: %v", err)
+	}
+	if uri, ok := postResp["uri"]; !ok || !strings.Contains(uri, "/v1/mydb") {
+		t.Fatalf("Upload (POST): unexpected uri: %v", postResp)
 	}
 
 	// List documents: GET /v1/mydb/
@@ -127,7 +144,7 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 		t.Fatalf("DeleteDocument: expected %d got %d; body=%s", http.StatusCreated, recDel.Code, recDel.Body.String())
 	}
 
-	// After deletion, listing should be empty again
+	// After deletion, should be 1 document left (from POST)
 	recAfter := httptest.NewRecorder()
 	reqAfter := httptest.NewRequest(http.MethodGet, "/v1/mydb/", nil)
 	h.Get(recAfter, reqAfter)
@@ -138,8 +155,8 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 	if err := json.Unmarshal(recAfter.Body.Bytes(), &listedAfter); err != nil {
 		t.Fatalf("GetAllDocumentsFromCollection after delete returned bad JSON: %v", err)
 	}
-	if len(listedAfter) != 0 {
-		t.Fatalf("expected 0 documents after delete; got %d", len(listedAfter))
+	if len(listedAfter) != 1 {
+		t.Fatalf("expected 1 documents after delete; got %d", len(listedAfter))
 	}
 }
 
@@ -167,7 +184,7 @@ func TestUploadDocument_ValidationFailure(t *testing.T) {
 
 	recUpload := httptest.NewRecorder()
 	reqUpload := httptest.NewRequest(http.MethodPut, "/v1/valdberr/docX", strings.NewReader(badJSON))
-	h.Upload(recUpload, reqUpload)
+	h.Put(recUpload, reqUpload)
 
 	// Expect validation failure -> 400 Bad Request
 	if recUpload.Code != http.StatusBadRequest {
