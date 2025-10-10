@@ -88,7 +88,7 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 	jsonBody := readDataFile(t, "../test_files/data/data1.json")
 	recUpload := httptest.NewRecorder()
 	reqUpload := httptest.NewRequest(http.MethodPut, "/v1/mydb/doc1", strings.NewReader(jsonBody))
-	h.Upload(recUpload, reqUpload)
+	h.Put(recUpload, reqUpload)
 
 	if recUpload.Code != http.StatusCreated {
 		t.Fatalf("UploadDocument: expected %d got %d; body=%s", http.StatusCreated, recUpload.Code, recUpload.Body.String())
@@ -167,7 +167,7 @@ func TestUploadDocument_ValidationFailure(t *testing.T) {
 
 	recUpload := httptest.NewRecorder()
 	reqUpload := httptest.NewRequest(http.MethodPut, "/v1/valdberr/docX", strings.NewReader(badJSON))
-	h.Upload(recUpload, reqUpload)
+	h.Put(recUpload, reqUpload)
 
 	// Expect validation failure -> 400 Bad Request
 	if recUpload.Code != http.StatusBadRequest {
