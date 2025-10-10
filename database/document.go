@@ -1,23 +1,28 @@
+// Package database provides utilities for managing and traversing hierarchical
+// document and collection structures in memory.
 package database
 
 import (
 	"encoding/json"
+	"fmt"
 	"sync"
 	"time"
-	//"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
 )
 
-// All types of Documents will embed a BaseDocument's fields
+// BaseDocument is embedded by all document types.
+// It provides locking and child collection management functionality.
 type BaseDocument struct {
 	mtx      sync.RWMutex
 	children map[string]*Collection
 }
 
+// newBaseDocument creates a new BaseDocument with an initialized child map.
 func newBaseDocument() BaseDocument {
 	return BaseDocument{children: make(map[string]*Collection)}
 }
 
-// Returns the child Collection with the specified name from the Document.
+// GetChildCollectionByName returns the child Collection with the specified name.
+// The second return value indicates whether the collection exists.
 func (d *BaseDocument) GetChildCollectionByName(name string) (c *Collection, error bool) {
 	d.mtx.RLock()
 	defer d.mtx.RUnlock()
@@ -25,16 +30,18 @@ func (d *BaseDocument) GetChildCollectionByName(name string) (c *Collection, err
 	return collection, ok
 }
 
+// RootDocument represents the root containing all databases.
 type RootDocument struct {
 	BaseDocument
 }
 
+// NewRootDocument creates and returns a new RootDocument.
 func NewRootDocument() *RootDocument {
 	return &RootDocument{BaseDocument: newBaseDocument()}
 }
 
-// CreateDatabaseCollection creates an empty child Collection with the specified name as a top-level database
-// on the root.
+// CreateDatabaseCollection creates an empty child Collection with the specified name
+// as a top-level database on the root.
 func (d *RootDocument) CreateDatabaseCollection(name string) *Collection {
 	d.mtx.Lock()
 	defer d.mtx.Unlock()
@@ -43,7 +50,8 @@ func (d *RootDocument) CreateDatabaseCollection(name string) *Collection {
 	return newCollection
 }
 
-// DeleteDatabaseCollection removes a child Collection with the specified name from the root.
+// DeleteDatabaseCollection removes the child Collection with the given name
+// from the root. It returns true if the collection was deleted.
 func (d *RootDocument) DeleteDatabaseCollection(name string) (deleted bool) {
 	d.mtx.Lock()
 	defer d.mtx.Unlock()
@@ -54,6 +62,7 @@ func (d *RootDocument) DeleteDatabaseCollection(name string) (deleted bool) {
 	return false
 }
 
+// Meta stores metadata about a Document, such as creation and modification details.
 type Meta struct {
 	createdBy      string
 	createdAt      int64
@@ -61,6 +70,7 @@ type Meta struct {
 	lastModifiedAt int64
 }
 
+// MarshalJSON converts the Meta struct into JSON with exported field names.
 func (m Meta) MarshalJSON() ([]byte, error) {
 	// Create a struct that has public fields solely for the sake of marshalling
 	type exportMeta struct {
@@ -77,6 +87,8 @@ func (m Meta) MarshalJSON() ([]byte, error) {
 	})
 }
 
+// Document represents a single stored JSON document and its metadata.
+// It can contain nested child collections.
 type Document struct {
 	BaseDocument
 
@@ -86,8 +98,8 @@ type Document struct {
 	meta       Meta
 }
 
-// Document constructor — supply JSON data
-func NewDocument(path string, doc []byte) *Document {
+// NewDocument creates a new Document with the specified path, JSON data, and creator name.
+func NewDocument(path string, doc []byte, creator string) *Document {
 	// TODO: We should probably be doing this under the context of an authenticated user,
 	//  rather than passing the createdBy as a parameter.
 	res := &Document{
@@ -98,23 +110,35 @@ func NewDocument(path string, doc []byte) *Document {
 		schemaData: make(map[string]interface{}),
 		// TODO: Fill in default metadata
 		meta: Meta{
-			createdBy:      "",
+			createdBy:      creator,
 			createdAt:      time.Now().UnixMilli(),
-			lastModifiedBy: "",
+			lastModifiedBy: creator,
 			lastModifiedAt: time.Now().UnixMilli(),
 		},
 	}
 	return res
 }
 
-// Adds one pair of schema field and data
+// UpdateContent replaces the current document bytes and updates its metadata.
+// Returns true if the document previously contained content.
+func (d *Document) UpdateContent(newDoc []byte, user string) (replaced bool) {
+	d.mtx.Lock()
+	defer d.mtx.Unlock()
+	replaced = len(d.doc) != 0
+	d.doc = newDoc
+	d.meta.lastModifiedBy = user
+	d.meta.lastModifiedAt = time.Now().UnixMilli()
+	return replaced
+}
+
+// SetSchemaField adds or updates a field-value pair in the document schema.
 func (d *Document) SetSchemaField(field string, value interface{}) {
 	d.mtx.Lock()
 	defer d.mtx.Unlock()
 	d.schemaData[field] = value
 }
 
-// Creates an empty child Collection with the specified name. returns the new Collection.
+// CreateChildCollection creates and returns a new child Collection under the document.
 func (d *Document) CreateChildCollection(name string) *Collection {
 	d.mtx.Lock()
 	defer d.mtx.Unlock()
@@ -123,11 +147,12 @@ func (d *Document) CreateChildCollection(name string) *Collection {
 	return newCollection
 }
 
+// GetPath returns the document's path.
 func (d *Document) GetPath() string {
 	return d.path
 }
 
-// Marshals our document into JSON ready to be exported
+// MarshalJSON serializes the document into JSON format, including path, data, and metadata.
 func (d *Document) MarshalJSON() ([]byte, error) {
 	d.mtx.RLock()
 	defer d.mtx.RUnlock()
@@ -153,22 +178,29 @@ func (d *Document) MarshalJSON() ([]byte, error) {
 	return json.Marshal(ed)
 }
 
-func (d *Document) UpsertCollection(name string) (c *Collection, replaced bool) {
+// InsertCollectionIfNotExists inserts a new child Collection if one with the
+// given name does not already exist. Returns an error if it does.
+func (d *Document) InsertCollectionIfNotExists(name string) (c *Collection, err error) {
+	_, exists := d.GetChildCollectionByName(name)
+	// Returns an error if the collection with name `name` already exists.
+	if exists {
+		return nil, fmt.Errorf("collection already exists: %v", name)
+	}
 	d.mtx.Lock()
 	defer d.mtx.Unlock()
 	collection := newCollection(d.path + "/" + name)
-	// Check if a collection already existed at this path (http server will need it for a response code)
-	_, exists := d.children[name]
 	d.children[name] = collection
 
-	return collection, exists
+	return collection, nil
 }
 
-func (c *Document) DeleteCollection(name string) (deleted bool, err error) {
-	c.mtx.Lock()
-	defer c.mtx.Unlock()
-	if _, exists := c.children[name]; exists {
-		delete(c.children, name)
+// DeleteCollection removes a child Collection by name.
+// Returns true if a collection was deleted.
+func (d *Document) DeleteCollection(name string) (deleted bool, err error) {
+	d.mtx.Lock()
+	defer d.mtx.Unlock()
+	if _, exists := d.children[name]; exists {
+		delete(d.children, name)
 		return true, nil
 	}
 	return false, nil

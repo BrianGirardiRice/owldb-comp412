@@ -1,16 +1,22 @@
+// Package database provides utilities for managing and traversing hierarchical
+// document and collection structures in memory.
 package database
 
 import (
 	"errors"
 )
 
-// Traverse path to find collection OR document. Returns a pointer.
-// KEY Note: Currently assumes root and first domain in path are same.
+// TraversePath traverses the given hierarchical path starting from the provided root Collection.
+// The path alternates between document and collection names, allowing access to deeply nested elements.
+// It returns the target Collection or Document if found, or an error if any step in the path is invalid.
 func TraversePath(root *Collection, path []string) (interface{}, error) {
 	return TraverseColl(root, path)
 }
 
-// Continues traversal by checking for the Desired Document in current Collection
+// TraverseColl continues traversal by checking for the target Document inside the given Collection.
+// If the path is empty, it returns the current Collection.
+// Otherwise, it attempts to find the Document specified by the first element of the path and
+// continues traversal into it. Returns an error if the Document is not found.
 func TraverseColl(coll *Collection, parts []string) (interface{}, error) {
 	if len(parts) == 0 { //Traversal is at target Collection
 		return coll, nil
@@ -22,7 +28,10 @@ func TraverseColl(coll *Collection, parts []string) (interface{}, error) {
 	return TraverseDoc(doc, parts[1:])
 }
 
-// Continues traversal by checking for the Desired Collection in current Document
+// TraverseDoc continues traversal by checking for the target Collection inside the given Document.
+// If the path is empty, it returns the current Document.
+// Otherwise, it attempts to find the Collection specified by the first element of the path and
+// continues traversal into it. Returns an error if the Collection is not found.
 func TraverseDoc(doc *Document, parts []string) (interface{}, error) {
 	if len(parts) == 0 { //Traversal is at target Document
 		return doc, nil
