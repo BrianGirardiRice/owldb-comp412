@@ -7,8 +7,8 @@ import (
 	"context"
 	"iter"
 	"log/slog"
-	"sync"
 
+	// TODO: Get rid of this dependency
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database/index"
 )
 
@@ -23,8 +23,6 @@ type DBIndex[K cmp.Ordered, V any] interface {
 // Collection represents a group of named Documents. Collections can be nested,
 // forming a tree-like hierarchy under Documents.
 type Collection struct {
-	mtx sync.RWMutex
-
 	path  string                           // The path is a string
 	index index.DBIndex[string, *Document] // An index that maps strings (each child is uniquely named) to Doc pointers.
 }

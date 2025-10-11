@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 )
@@ -24,7 +25,7 @@ func TestCollection_UpsertDocument(t *testing.T) {
 		t.Error("Children of Collection should not be nil — should be empty")
 	}
 	if len(allDocs) != 0 {
-		t.Error("DB children should be empty")
+		t.Error("DB index should be empty")
 	}
 
 	data := map[string]interface{}{"field 1": "value 1", "field 2": 2, "field 3": map[string]interface{}{"sub-value1": true}}
@@ -37,7 +38,7 @@ func TestCollection_UpsertDocument(t *testing.T) {
 		t.Error(err)
 	}
 	if len(allDocs) != 1 {
-		t.Error("DB children should have length 1")
+		t.Error("DB index should have length 1")
 	}
 
 	document, exists := dbCollection.GetChildByName("document1")
@@ -48,7 +49,14 @@ func TestCollection_UpsertDocument(t *testing.T) {
 		t.Error("Path is wrong", document.path)
 	}
 
-	if len(document.children) != 0 {
+	query, err := document.index.Query(context.Background(), "", "")
+	// Count elements returned by query
+	c := 0
+	for range query {
+		c++
+	}
+	// There should be nothing
+	if c != 0 {
 		t.Error("Children should be empty")
 	}
 
