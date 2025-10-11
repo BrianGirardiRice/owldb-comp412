@@ -5,29 +5,29 @@ package database
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
+
+	// TODO: Get rid of this dependency
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database/index"
 )
 
 // BaseDocument is embedded by all document types.
-// It provides locking and child collection management functionality.
+// It provides child collection management functionality using a concurrent index.
 type BaseDocument struct {
-	mtx      sync.RWMutex
-	children map[string]*Collection
+	index index.DBIndex[string, *Collection] // An index that maps strings (each child is uniquely named) to Doc pointers.
 }
 
-// newBaseDocument creates a new BaseDocument with an initialized child map.
+// newBaseDocument creates a new BaseDocument with an initialized child index.
 func newBaseDocument() BaseDocument {
-	return BaseDocument{children: make(map[string]*Collection)}
+	return BaseDocument{index: index.NewSimpleMapIndex[string, *Collection]()}
 }
 
 // GetChildCollectionByName returns the child Collection with the specified name.
 // The second return value indicates whether the collection exists.
-func (d *BaseDocument) GetChildCollectionByName(name string) (c *Collection, error bool) {
-	d.mtx.RLock()
-	defer d.mtx.RUnlock()
-	collection, ok := d.children[name]
-	return collection, ok
+func (d *BaseDocument) GetChildCollectionByName(name string) (c *Collection, exists bool) {
+	return d.index.Find(name)
 }
 
 // RootDocument represents the root containing all databases.
@@ -41,25 +41,30 @@ func NewRootDocument() *RootDocument {
 }
 
 // CreateDatabaseCollection creates an empty child Collection with the specified name
-// as a top-level database on the root.
+// as a top-level database on the root. It overwrites any existing collection with the same name.
 func (d *RootDocument) CreateDatabaseCollection(name string) *Collection {
-	d.mtx.Lock()
-	defer d.mtx.Unlock()
-	newCollection := newCollection("") // Path is empty string for top-level databases.
-	d.children[name] = newCollection
-	return newCollection
+	var newC *Collection
+	// We use Upsert, which atomically handles the create/update logic.
+	_, err := d.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
+		// Always create a new collection, effectively overwriting if one exists.
+		newC = newCollection("") // Path is empty string for top-level databases.
+		return newC, nil
+	})
+	// Our callback doesn't return — the below code will never run
+	if err != nil {
+		slog.Error("CreateDatabaseCollection", "error", err)
+		return nil
+	}
+	return newC
 }
 
 // DeleteDatabaseCollection removes the child Collection with the given name
 // from the root. It returns true if the collection was deleted.
 func (d *RootDocument) DeleteDatabaseCollection(name string) (deleted bool) {
-	d.mtx.Lock()
-	defer d.mtx.Unlock()
-	if _, exists := d.children[name]; exists {
-		delete(d.children, name)
-		return true
-	}
-	return false
+	// The Remove method's callback is nil since no pre-remove checks are needed.
+	// We only care about the 'removed' boolean that it returns.
+	_, deleted, _ = d.index.Remove(name, nil)
+	return deleted
 }
 
 // Meta stores metadata about a Document, such as creation and modification details.
@@ -92,10 +97,10 @@ func (m Meta) MarshalJSON() ([]byte, error) {
 type Document struct {
 	BaseDocument
 
-	path       string                 // The path of a document begins with the "/" after the database
-	doc        []byte                 //Raw JSON bytes
-	schemaData map[string]interface{} //Map of schema fields to data
-	meta       Meta
+	mtx  sync.RWMutex // Mutex to protect the document's own data fields.
+	path string       // The path of a document begins with the "/" after the database
+	doc  []byte       //Raw JSON bytes
+	meta Meta
 }
 
 // NewDocument creates a new Document with the specified path, JSON data, and creator name.
@@ -105,10 +110,9 @@ func NewDocument(path string, doc []byte, creator string) *Document {
 	res := &Document{
 		BaseDocument: newBaseDocument(),
 
-		path:       path,
-		doc:        doc,
-		schemaData: make(map[string]interface{}),
-		// TODO: Fill in default metadata
+		path: path,
+		doc:  doc,
+		// Default metadata
 		meta: Meta{
 			createdBy:      creator,
 			createdAt:      time.Now().UnixMilli(),
@@ -131,20 +135,22 @@ func (d *Document) UpdateContent(newDoc []byte, user string) (replaced bool) {
 	return replaced
 }
 
-// SetSchemaField adds or updates a field-value pair in the document schema.
-func (d *Document) SetSchemaField(field string, value interface{}) {
-	d.mtx.Lock()
-	defer d.mtx.Unlock()
-	d.schemaData[field] = value
-}
-
 // CreateChildCollection creates and returns a new child Collection under the document.
+// It overwrites any existing collection with the same name.
 func (d *Document) CreateChildCollection(name string) *Collection {
-	d.mtx.Lock()
-	defer d.mtx.Unlock()
-	newCollection := newCollection(d.path + "/" + name)
-	d.children[name] = newCollection
-	return newCollection
+	var newC *Collection
+	// We use Upsert, which atomically handles the create/update logic.
+	_, err := d.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
+		// Create a new collection. This will overwrite an existing one with the same name.
+		newC = newCollection(d.path + "/" + name)
+		return newC, nil
+	})
+	// Our callback doesn't return — the below code will never run
+	if err != nil {
+		slog.Error("CreateChildCollection", "error", err)
+		return nil
+	}
+	return newC
 }
 
 // GetPath returns the document's path.
@@ -181,15 +187,20 @@ func (d *Document) MarshalJSON() ([]byte, error) {
 // InsertCollectionIfNotExists inserts a new child Collection if one with the
 // given name does not already exist. Returns an error if it does.
 func (d *Document) InsertCollectionIfNotExists(name string) (c *Collection, err error) {
-	_, exists := d.GetChildCollectionByName(name)
-	// Returns an error if the collection with name `name` already exists.
-	if exists {
-		return nil, fmt.Errorf("collection already exists: %v", name)
+	var collection *Collection
+	_, upsertErr := d.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
+		// If the collection already exists, return an error as per the function's contract.
+		if exists {
+			return nil, fmt.Errorf("collection already exists: %v", name)
+		}
+		// Otherwise, create the new collection.
+		collection = newCollection(d.path + "/" + name)
+		return collection, nil
+	})
+
+	if upsertErr != nil {
+		return nil, upsertErr
 	}
-	d.mtx.Lock()
-	defer d.mtx.Unlock()
-	collection := newCollection(d.path + "/" + name)
-	d.children[name] = collection
 
 	return collection, nil
 }
@@ -197,11 +208,8 @@ func (d *Document) InsertCollectionIfNotExists(name string) (c *Collection, err 
 // DeleteCollection removes a child Collection by name.
 // Returns true if a collection was deleted.
 func (d *Document) DeleteCollection(name string) (deleted bool, err error) {
-	d.mtx.Lock()
-	defer d.mtx.Unlock()
-	if _, exists := d.children[name]; exists {
-		delete(d.children, name)
-		return true, nil
-	}
-	return false, nil
+	// Remove the collection by name. No pre-remove checks are needed.
+	// The Remove method returns the removed value, a boolean indicating if it was removed, and an error.
+	_, deleted, err = d.index.Remove(name, nil)
+	return deleted, err
 }
