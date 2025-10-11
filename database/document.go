@@ -97,11 +97,10 @@ func (m Meta) MarshalJSON() ([]byte, error) {
 type Document struct {
 	BaseDocument
 
-	mtx        sync.RWMutex           // Mutex to protect the document's own data fields.
-	path       string                 // The path of a document begins with the "/" after the database
-	doc        []byte                 //Raw JSON bytes
-	schemaData map[string]interface{} //Map of schema fields to data
-	meta       Meta
+	mtx  sync.RWMutex // Mutex to protect the document's own data fields.
+	path string       // The path of a document begins with the "/" after the database
+	doc  []byte       //Raw JSON bytes
+	meta Meta
 }
 
 // NewDocument creates a new Document with the specified path, JSON data, and creator name.
@@ -111,9 +110,8 @@ func NewDocument(path string, doc []byte, creator string) *Document {
 	res := &Document{
 		BaseDocument: newBaseDocument(),
 
-		path:       path,
-		doc:        doc,
-		schemaData: make(map[string]interface{}),
+		path: path,
+		doc:  doc,
 		// Default metadata
 		meta: Meta{
 			createdBy:      creator,
@@ -135,13 +133,6 @@ func (d *Document) UpdateContent(newDoc []byte, user string) (replaced bool) {
 	d.meta.lastModifiedBy = user
 	d.meta.lastModifiedAt = time.Now().UnixMilli()
 	return replaced
-}
-
-// SetSchemaField adds or updates a field-value pair in the document schema.
-func (d *Document) SetSchemaField(field string, value interface{}) {
-	d.mtx.Lock()
-	defer d.mtx.Unlock()
-	d.schemaData[field] = value
 }
 
 // CreateChildCollection creates and returns a new child Collection under the document.
