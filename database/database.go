@@ -6,6 +6,14 @@ import (
 	"errors"
 )
 
+// IndexFactory creates new index instances for the database package.
+// This enables dependency injection - the concrete index implementation
+// is provided by the caller, main, rather than hardcoded here.
+type IndexFactory interface {
+	NewDocumentIndex() DBIndex[string, *Document]
+	NewCollectionIndex() DBIndex[string, *Collection]
+}
+
 // TraversePath traverses the given hierarchical path starting from the provided root Collection.
 // The path alternates between document and collection names, allowing access to deeply nested elements.
 // It returns the target Collection or Document if found, or an error if any step in the path is invalid.
