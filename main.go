@@ -146,13 +146,4 @@ func main() {
 	} else {
 		slog.Info("Server closed", "error", err)
 	}
-
-	// Note: Since I don't have access to the http_server package code, you'll need to
-	// modify it to accept the indexFactory and use it when creating database.RootDocument:
-	//
-	// Example in http_server package:
-	// func New(schema *jsonschema.Schema, authSvc *auth.Service, indexFactory database.IndexFactory) http.Handler {
-	//     rootDoc := database.NewRootDocument(indexFactory)
-	//     // ... rest of your code
-	// }
 }
