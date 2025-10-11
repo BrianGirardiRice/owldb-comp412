@@ -7,12 +7,9 @@ import (
 	"context"
 	"iter"
 	"log/slog"
-
-	// TODO: Get rid of this dependency
-	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database/index"
 )
 
-// The "database index" interface, that confo
+// DBIndex is the interface for database indexes
 type DBIndex[K cmp.Ordered, V any] interface {
 	Upsert(key K, onUpsert func(key K, currValue V, exists bool) (newValue V, err error)) (updated bool, err error)
 	Remove(key K, onRemove func(key K, currValue V) (err error)) (removedValue V, removed bool, err error)
@@ -23,18 +20,20 @@ type DBIndex[K cmp.Ordered, V any] interface {
 // Collection represents a group of named Documents. Collections can be nested,
 // forming a tree-like hierarchy under Documents.
 type Collection struct {
-	path  string                           // The path is a string
-	index index.DBIndex[string, *Document] // An index that maps strings (each child is uniquely named) to Doc pointers.
+	path    string                     // The path is a string
+	index   DBIndex[string, *Document] // An index that maps strings (each child is uniquely named) to Doc pointers.
+	factory IndexFactory               // Factory for creating new indexes for child collections
 }
 
-// newCollection creates a new Collection with the specified path.
+// newCollection creates a new Collection with the specified path and factory.
 // This function is internal — Collections should be created through
 // Documents or the RootDocument rather than directly.
-func newCollection(path string) *Collection {
+func newCollection(path string, factory IndexFactory) *Collection {
 	return &Collection{
-		path: path,
+		path:    path,
+		factory: factory,
 		// Create a new index that maps string to Document pointers.
-		index: index.NewSimpleMapIndex[string, *Document](),
+		index: factory.NewDocumentIndex(),
 	}
 }
 
@@ -83,8 +82,8 @@ func (c *Collection) UpsertDocument(name string, doc []byte, user string) (d *Do
 			// return the same pointer (modified)
 			return currValue, nil
 		}
-		// create new document
-		newDoc := NewDocument(c.path+"/"+name, doc, user)
+		// create new document with the factory injected into this collection
+		newDoc := NewDocument(c.path+"/"+name, doc, user, c.factory)
 		d = newDoc
 		replaced = false
 		return newDoc, nil

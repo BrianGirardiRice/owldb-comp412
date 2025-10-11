@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database/index"
 )
 
 // mustMarshal is a helper that panics if a value cannot be marshalled to JSON.
@@ -17,9 +19,26 @@ func mustMarshal(v any) []byte {
 	return b
 }
 
+// TODO: Should we not be importing this
+type SimpleMapIndexFactory struct{}
+
+// NewDocumentIndex creates a new index for document storage.
+func (f *SimpleMapIndexFactory) NewDocumentIndex() DBIndex[string, *Document] {
+	return index.NewSimpleMapIndex[string, *Document]()
+}
+
+// NewCollectionIndex creates a new index for collection storage.
+func (f *SimpleMapIndexFactory) NewCollectionIndex() DBIndex[string, *Collection] {
+	return index.NewSimpleMapIndex[string, *Collection]()
+}
+
 // TestRootDocument covers the creation and management of top-level database collections.
 func TestRootDocument(t *testing.T) {
-	root := NewRootDocument()
+	// Create the index factory
+	indexFactory := &SimpleMapIndexFactory{}
+
+	// Create our root document which will hold all databases
+	root := NewRootDocument(indexFactory)
 	if root == nil {
 		t.Fatal("NewRootDocument() returned nil")
 	}
@@ -61,7 +80,11 @@ func TestRootDocument(t *testing.T) {
 
 // TestCollection covers document management within a collection.
 func TestCollection(t *testing.T) {
-	root := NewRootDocument()
+	// Create the index factory
+	indexFactory := &SimpleMapIndexFactory{}
+
+	// Create our root document which will hold all databases
+	root := NewRootDocument(indexFactory)
 	db := root.CreateDatabaseCollection("testDB")
 	docName := "doc1"
 	user := "testUser"
@@ -134,7 +157,10 @@ func TestCollection(t *testing.T) {
 
 // TestDocument covers content updates, metadata, and nested collection management.
 func TestDocument(t *testing.T) {
-	doc := NewDocument("/doc1", []byte(`{"initial":"data"}`), "creator")
+	// Create the index factory
+	indexFactory := &SimpleMapIndexFactory{}
+
+	doc := NewDocument("/doc1", []byte(`{"initial":"data"}`), "creator", indexFactory)
 	if doc.meta.createdBy != "creator" || doc.meta.lastModifiedBy != "creator" {
 		t.Fatal("incorrect initial metadata")
 	}
