@@ -45,12 +45,12 @@ func NewRootDocument() *RootDocument {
 func (d *RootDocument) CreateDatabaseCollection(name string) *Collection {
 	var newC *Collection
 	// We use Upsert, which atomically handles the create/update logic.
-	// Our callback doesn't return errors, so we can ignore the error from Upsert.
 	_, err := d.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
 		// Always create a new collection, effectively overwriting if one exists.
 		newC = newCollection("") // Path is empty string for top-level databases.
 		return newC, nil
 	})
+	// Our callback doesn't return — the below code will never run
 	if err != nil {
 		slog.Error("CreateDatabaseCollection", "error", err)
 		return nil
@@ -145,6 +145,7 @@ func (d *Document) CreateChildCollection(name string) *Collection {
 		newC = newCollection(d.path + "/" + name)
 		return newC, nil
 	})
+	// Our callback doesn't return — the below code will never run
 	if err != nil {
 		slog.Error("CreateChildCollection", "error", err)
 		return nil
