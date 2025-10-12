@@ -1,3 +1,7 @@
+// Package auth implements user authentication for the OwlDB server.
+//
+// It defines an AuthService that provides login, logout, and token validation
+// endpoints. Tokens are stored and managed through an injected TokenStore.
 package auth
 
 import (
@@ -8,22 +12,29 @@ import (
 	"time"
 )
 
-// LoginRequest is the minimal login payload
+// LoginRequest represents the minimal JSON payload used for login.
 type LoginRequest struct {
 	Username string `json:"username"`
 }
 
-// AuthService implements authentication logic and depends on a TokenStore (injected)
+// AuthService handles authentication and token management logic.
+// It depends on a TokenStore (injected)
 type AuthService struct {
 	store TokenStore
 }
 
-// NewAuthService constructs an AuthService with given TokenStore
+// NewAuthService constructs and returns an AuthService
+// using the provided TokenStore.
 func NewAuthService(store TokenStore) *AuthService {
 	return &AuthService{store: store}
 }
 
-// Login handles POST /auth, creates a random token, stores it and returns it to the client
+// Login handles POST /auth requests.
+//
+// It expects a JSON body containing a username, generates a random token,
+// stores it with an expiration time (1 hour), and returns the token in JSON form.
+//
+// Returns HTTP 400 for invalid payloads, and HTTP 500 for internal errors.
 func (s *AuthService) Login(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
@@ -69,7 +80,12 @@ func (s *AuthService) Login(w http.ResponseWriter, r *http.Request) {
 	w.Write(response)
 }
 
-// Logout handles DELETE /auth, expecting Authorization: Bearer <token>
+// Logout handles DELETE /auth requests.
+//
+// It expects an `Authorization: Bearer <token>` header, removes the corresponding
+// token from storage, and responds with HTTP 204 on success.
+//
+// Returns HTTP 401 if the token is missing, malformed, or invalid.
 func (s *AuthService) Logout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
@@ -99,7 +115,14 @@ func (s *AuthService) Logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ValidateToken checks a raw token string and returns the associated username if valid
+// ValidateToken checks whether a given raw token string is valid and unexpired.
+//
+// Returns:
+//
+//	(username, true) if the token exists and has not expired.
+//	("", false) if the token is invalid or expired.
+//
+// Expired tokens are automatically removed from the TokenStore.
 func (s *AuthService) ValidateToken(token string) (string, bool) {
 	t, ok, err := s.store.Get(token)
 	if err != nil || !ok {

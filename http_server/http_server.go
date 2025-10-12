@@ -1,3 +1,6 @@
+// Package http_server implements HTTP handlers that interact with the document
+// database. It definds endpoints that call helper functions from database to create,
+// retrieve, upload, modify, and delete databases, collections, and documents.
 package http_server
 
 import (
@@ -23,13 +26,24 @@ type DBIndex[K cmp.Ordered, V any] interface {
 	Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error)
 }
 
-type Auth interface {
+// IAuth defines the interface for authentication providers.
+// Used as dependency injection to avoid importing from package auth.
+// Implementations must handle login, logout, and token validation.
+type IAuth interface {
 	Login(w http.ResponseWriter, r *http.Request)
 	Logout(w http.ResponseWriter, r *http.Request)
 	ValidateToken(token string) (string, bool)
 }
 
 // New creates a new http.Handler. You must pass it a Handler.
+// It configures and returns a fully initialized http.Handler for OwlDB.
+// It sets up the request multiplexer, applies authentication and CORS
+// middleware, and connects the REST endpoints to database operations.
+//
+// The provided JSON schema is used to validate all uploaded documents,
+// and the given Auth implementation enforces authentication.
+//
+// Returned handler can be passed directly to http.ListenAndServe.
 func New(h *Handler) http.Handler {
 	//Setting up logger
 	logOpts := &logger.PrettyHandlerOptions{
@@ -41,80 +55,90 @@ func New(h *Handler) http.Handler {
 	logger := slog.New(logHandler)
 	slog.SetDefault(logger)
 
-	/*// DEBUG for testing
-	data := map[string]string{"bob": "yay"}
-	marshalled, _ := json.Marshal(data)
-
-	collection := root.CreateDatabaseCollection("a")
-	collection.UpsertDocument("b", marshalled)*/
-
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("PUT /v1/{database}", h.CreateDatabase)
-	mux.HandleFunc("PUT /v1/{database}/{path...}", h.Put)
-	mux.HandleFunc("POST /v1/{database}/{path...}", h.Post)
-	mux.HandleFunc("GET /v1/{database}/{path...}", h.Get)
-	mux.HandleFunc("DELETE /v1/{database}", h.DeleteDatabase)
-	mux.HandleFunc("DELETE /v1/{database}/{documentPath...}", h.Delete)
-	mux.HandleFunc("POST /auth", h.auth.Login)
-	mux.HandleFunc("DELETE /auth", h.auth.Logout)
-
-	wrapped := authMiddleware(mux, h.auth)
-	return optionsMiddleware(wrapped)
-}
-
-// authMiddleware enforces that all requests (except POST /auth and OPTIONS)
-func authMiddleware(next http.Handler, authImpl Auth) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		// Allow OPTIONS without auth
-		if r.Method == http.MethodOptions {
-			slog.Info("OPTIONS request")
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		// Allow POST /auth (login) without auth
-		path := strings.Trim(r.URL.Path, "/")
-		if r.Method == http.MethodPost && path == "auth" {
-			slog.Info("Login request")
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		// For all other requests, require Authorization: Bearer <token>
-		slog.Info("Authenticating request", "method", r.Method, "path", r.URL.Path, "header", r.Header)
-		authHeader := r.Header.Get("Authorization")
-
-		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
-			slog.Error("Unauthorized request", "reason", "missing or invalid Authorization header")
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
-			return
-		}
-
-		slog.Info("Auth header present:", "authHeader", authHeader)
-		token := strings.TrimSpace(authHeader[len("Bearer "):])
-
-		if token == "" {
-			slog.Error("Unauthorized request", "reason", "empty token")
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
-			return
-		}
-
-		username, ok := authImpl.ValidateToken(token)
+	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
+		// Checks auth before running any of these routes since it's required
+		username, ok := authMiddleware(w, r, h.auth)
 		if !ok {
-			slog.Error("Unauthorized request", "reason", "invalid token")
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
-		// Store username in context for handlers
-		slog.Info("Authorized request", "method", r.Method, "path", r.URL.Path, "user", username)
-		next.ServeHTTP(w, r)
+
+		// Passes the username into all of them, even though not required for some of them
+		switch r.Method {
+			case http.MethodGet:
+				h.Get(w, r, username)
+			case http.MethodPost:
+				h.Post(w, r, username)
+			case http.MethodPut:
+				slog.Info("Reached the put")
+				h.Put(w, r, username)
+			case http.MethodPatch:
+				h.Patch(w, r, username)
+			case http.MethodDelete:
+				h.Delete(w, r, username)
+			default:
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			}
 	})
+
+	// Handles the /auth routes
+	mux.HandleFunc("/auth", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+			// No middleware required for this route
+			case http.MethodPost:
+				slog.Info("Logging in user")
+				h.auth.Login(w, r)
+			case http.MethodDelete:
+				username, ok := authMiddleware(w, r, h.auth)
+				if !ok {
+					return
+				}
+				slog.Info("Logout authorized", "user", username)
+				h.auth.Logout(w, r)
+			default:
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			}
+	})
+
+	return optionsMiddleware(mux)
 }
 
-// im looking thru the documentation to see if he specified after permissions for certain methods
-// okok
+// authMiddleware enforces authentication for all incoming requests except
+// OPTIONS requests and the login endpoint (POST /auth).
+//
+// It expects an Authorization header in the format "Bearer <token>".
+// If the token is missing or invalid, the middleware returns HTTP 401 Unauthorized.
+// On success, it logs the authenticated username and calls the next handler
+func authMiddleware(w http.ResponseWriter, r *http.Request, auth IAuth) (string, bool) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+
+	authHeader := r.Header.Get("Authorization")
+	if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
+		http.Error(w, "Unauthorized: missing or invalid Authorization header", http.StatusUnauthorized)
+		return "", false
+	}
+
+	token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+	if token == "" {
+		http.Error(w, "Unauthorized: empty token", http.StatusUnauthorized)
+		return "", false
+	}
+
+	username, ok := auth.ValidateToken(token)
+	if !ok {
+		http.Error(w, "Unauthorized: invalid or expired token", http.StatusUnauthorized)
+		return "", false
+	}
+
+	slog.Info("Authorized request", "method", r.Method, "path", r.URL.Path, "user", username)
+	return username, true
+}
+
+// optionsMiddleware handles CORS preflight (OPTIONS) requests for all endpoints.
+// It adds the necessary CORS and Allow headers to the response and terminates
+// OPTIONS requests early with HTTP status 200 (OK). All other requests are passed to
+// the next handler unchanged.
 func optionsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodOptions {
