@@ -5,29 +5,30 @@ package database
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 )
 
 // BaseDocument is embedded by all document types.
-// It provides locking and child collection management functionality.
+// It provides child collection management functionality using a concurrent index.
 type BaseDocument struct {
-	mtx      sync.RWMutex
-	children map[string]*Collection
+	index   DBIndex[string, *Collection] // An index that maps strings (each child is uniquely named) to Doc pointers.
+	factory IndexFactory                 // Factory for creating new indexes
 }
 
-// newBaseDocument creates a new BaseDocument with an initialized child map.
-func newBaseDocument() BaseDocument {
-	return BaseDocument{children: make(map[string]*Collection)}
+// newBaseDocument creates a new BaseDocument with an initialized child index.
+func newBaseDocument(factory IndexFactory) BaseDocument {
+	return BaseDocument{
+		index:   factory.NewCollectionIndex(),
+		factory: factory,
+	}
 }
 
 // GetChildCollectionByName returns the child Collection with the specified name.
 // The second return value indicates whether the collection exists.
-func (d *BaseDocument) GetChildCollectionByName(name string) (c *Collection, error bool) {
-	d.mtx.RLock()
-	defer d.mtx.RUnlock()
-	collection, ok := d.children[name]
-	return collection, ok
+func (d *BaseDocument) GetChildCollectionByName(name string) (c *Collection, exists bool) {
+	return d.index.Find(name)
 }
 
 // RootDocument represents the root containing all databases.
@@ -36,30 +37,37 @@ type RootDocument struct {
 }
 
 // NewRootDocument creates and returns a new RootDocument.
-func NewRootDocument() *RootDocument {
-	return &RootDocument{BaseDocument: newBaseDocument()}
+// The factory parameter enables dependency injection of the index implementation.
+func NewRootDocument(factory IndexFactory) *RootDocument {
+	return &RootDocument{BaseDocument: newBaseDocument(factory)}
 }
 
 // CreateDatabaseCollection creates an empty child Collection with the specified name
-// as a top-level database on the root.
-func (d *RootDocument) CreateDatabaseCollection(name string) *Collection {
-	d.mtx.Lock()
-	defer d.mtx.Unlock()
-	newCollection := newCollection("") // Path is empty string for top-level databases.
-	d.children[name] = newCollection
-	return newCollection
+// as a top-level database on the root. It overwrites any existing collection with the same name.
+func (rd *RootDocument) CreateDatabaseCollection(name string) *Collection {
+	var newC *Collection
+	// We use Upsert, which atomically handles the create/update logic.
+	_, err := rd.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
+		// Always create a new collection, effectively overwriting if one exists.
+		// Path is empty string for top-level databases.
+		newC = newCollection("", rd.factory)
+		return newC, nil
+	})
+	// Our callback doesn't return — the below code will never run
+	if err != nil {
+		slog.Error("CreateDatabaseCollection", "error", err)
+		return nil
+	}
+	return newC
 }
 
 // DeleteDatabaseCollection removes the child Collection with the given name
 // from the root. It returns true if the collection was deleted.
-func (d *RootDocument) DeleteDatabaseCollection(name string) (deleted bool) {
-	d.mtx.Lock()
-	defer d.mtx.Unlock()
-	if _, exists := d.children[name]; exists {
-		delete(d.children, name)
-		return true
-	}
-	return false
+func (rd *RootDocument) DeleteDatabaseCollection(name string) (deleted bool) {
+	// The Remove method's callback is nil since no pre-remove checks are needed.
+	// We only care about the 'removed' boolean that it returns.
+	_, deleted, _ = rd.index.Remove(name, nil)
+	return deleted
 }
 
 // Meta stores metadata about a Document, such as creation and modification details.
@@ -92,23 +100,21 @@ func (m Meta) MarshalJSON() ([]byte, error) {
 type Document struct {
 	BaseDocument
 
-	path       string                 // The path of a document begins with the "/" after the database
-	doc        []byte                 //Raw JSON bytes
-	schemaData map[string]interface{} //Map of schema fields to data
-	meta       Meta
+	mtx  sync.RWMutex // Mutex to protect the document's own data fields.
+	path string       // The path of a document begins with the "/" after the database
+	doc  []byte       //Raw JSON bytes
+	meta Meta
 }
 
-// NewDocument creates a new Document with the specified path, JSON data, and creator name.
-func NewDocument(path string, doc []byte, creator string) *Document {
-	// TODO: We should probably be doing this under the context of an authenticated user,
-	//  rather than passing the createdBy as a parameter.
+// NewDocument creates a new Document with the specified path, JSON data, creator name, and index factory.
+// The factory parameter enables dependency injection of the index implementation.
+func NewDocument(path string, doc []byte, creator string, factory IndexFactory) *Document {
 	res := &Document{
-		BaseDocument: newBaseDocument(),
+		BaseDocument: newBaseDocument(factory),
 
-		path:       path,
-		doc:        doc,
-		schemaData: make(map[string]interface{}),
-		// TODO: Fill in default metadata
+		path: path,
+		doc:  doc,
+		// Default metadata
 		meta: Meta{
 			createdBy:      creator,
 			createdAt:      time.Now().UnixMilli(),
@@ -131,20 +137,22 @@ func (d *Document) UpdateContent(newDoc []byte, user string) (replaced bool) {
 	return replaced
 }
 
-// SetSchemaField adds or updates a field-value pair in the document schema.
-func (d *Document) SetSchemaField(field string, value interface{}) {
-	d.mtx.Lock()
-	defer d.mtx.Unlock()
-	d.schemaData[field] = value
-}
-
 // CreateChildCollection creates and returns a new child Collection under the document.
+// It overwrites any existing collection with the same name.
 func (d *Document) CreateChildCollection(name string) *Collection {
-	d.mtx.Lock()
-	defer d.mtx.Unlock()
-	newCollection := newCollection(d.path + "/" + name)
-	d.children[name] = newCollection
-	return newCollection
+	var newC *Collection
+	// We use Upsert, which atomically handles the create/update logic.
+	_, err := d.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
+		// Create a new collection. This will overwrite an existing one with the same name.
+		newC = newCollection(d.path+"/"+name, d.factory)
+		return newC, nil
+	})
+	// Our callback doesn't return — the below code will never run
+	if err != nil {
+		slog.Error("CreateChildCollection", "error", err)
+		return nil
+	}
+	return newC
 }
 
 // GetPath returns the document's path.
@@ -181,15 +189,20 @@ func (d *Document) MarshalJSON() ([]byte, error) {
 // InsertCollectionIfNotExists inserts a new child Collection if one with the
 // given name does not already exist. Returns an error if it does.
 func (d *Document) InsertCollectionIfNotExists(name string) (c *Collection, err error) {
-	_, exists := d.GetChildCollectionByName(name)
-	// Returns an error if the collection with name `name` already exists.
-	if exists {
-		return nil, fmt.Errorf("collection already exists: %v", name)
+	var collection *Collection
+	_, upsertErr := d.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
+		// If the collection already exists, return an error as per the function's contract.
+		if exists {
+			return nil, fmt.Errorf("collection already exists: %v", name)
+		}
+		// Otherwise, create the new collection.
+		collection = newCollection(d.path+"/"+name, d.factory)
+		return collection, nil
+	})
+
+	if upsertErr != nil {
+		return nil, upsertErr
 	}
-	d.mtx.Lock()
-	defer d.mtx.Unlock()
-	collection := newCollection(d.path + "/" + name)
-	d.children[name] = collection
 
 	return collection, nil
 }
@@ -198,11 +211,8 @@ func (d *Document) InsertCollectionIfNotExists(name string) (c *Collection, err 
 //
 // Returns true if a collection was deleted.
 func (d *Document) DeleteCollection(name string) (deleted bool, err error) {
-	d.mtx.Lock()
-	defer d.mtx.Unlock()
-	if _, exists := d.children[name]; exists {
-		delete(d.children, name)
-		return true, nil
-	}
-	return false, nil
+	// Remove the collection by name. No pre-remove checks are needed.
+	// The Remove method returns the removed value, a boolean indicating if it was removed, and an error.
+	_, deleted, err = d.index.Remove(name, nil)
+	return deleted, err
 }

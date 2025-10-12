@@ -3,47 +3,62 @@
 package database
 
 import (
-	"sync"
+	"cmp"
+	"context"
+	"iter"
+	"log/slog"
 )
+
+// DBIndex is the interface for database indexes
+type DBIndex[K cmp.Ordered, V any] interface {
+	Upsert(key K, onUpsert func(key K, currValue V, exists bool) (newValue V, err error)) (updated bool, err error)
+	Remove(key K, onRemove func(key K, currValue V) (err error)) (removedValue V, removed bool, err error)
+	Find(key K) (foundValue V, found bool)
+	Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error)
+}
 
 // Collection represents a group of named Documents. Collections can be nested,
 // forming a tree-like hierarchy under Documents.
 type Collection struct {
-	mtx sync.RWMutex
-
-	path     string
-	children map[string]*Document // Each document is uniquely named
+	path    string                     // The path is a string
+	index   DBIndex[string, *Document] // An index that maps strings (each child is uniquely named) to Doc pointers.
+	factory IndexFactory               // Factory for creating new indexes for child collections
 }
 
-// newCollection creates a new Collection with the specified path.
+// newCollection creates a new Collection with the specified path and factory.
 // This function is internal — Collections should be created through
 // Documents or the RootDocument rather than directly.
-func newCollection(path string) *Collection {
-	collect := &Collection{
-		path:     path,
-		children: make(map[string]*Document),
+func newCollection(path string, factory IndexFactory) *Collection {
+	return &Collection{
+		path:    path,
+		factory: factory,
+		// Create a new index that maps string to Document pointers.
+		index: factory.NewDocumentIndex(),
 	}
-	return collect
 }
 
 // ListAllInCollection returns all Documents contained in the Collection.
 // The returned slice is a snapshot — concurrent modifications may not be reflected.
-func (c *Collection) ListAllInCollection() []*Document {
-	c.mtx.RLock()
-	defer c.mtx.RUnlock()
-	documents := make([]*Document, 0)
-	for _, doc := range c.children {
-		documents = append(documents, doc)
+func (c *Collection) ListAllInCollection() (d []*Document, err error) {
+	// Query full range: here we pass zero-values for start/end to indicate "all".
+	ctx := context.Background()
+	seq, err := c.index.Query(ctx, "", "")
+	if err != nil {
+		slog.Error("ListAllInCollection: Error listing docs in collection", "error", err)
+		return nil, err
 	}
-	return documents
+
+	var docs = make([]*Document, 0)
+	for _, v := range seq {
+		docs = append(docs, v)
+	}
+	return docs, nil
 }
 
 // GetChildByName retrieves a Document by name from the Collection.
 // The second return value indicates whether the document exists.
 func (c *Collection) GetChildByName(name string) (*Document, bool) {
-	c.mtx.RLock()
-	defer c.mtx.RUnlock()
-	doc, ok := c.children[name]
+	doc, ok := c.index.Find(name)
 	return doc, ok
 }
 
@@ -57,28 +72,40 @@ func (c *Collection) GetPath() string {
 // its metadata modified to reflect the given user. Returns the resulting
 // Document and a flag indicating whether it was replaced.
 func (c *Collection) UpsertDocument(name string, doc []byte, user string) (d *Document, replaced bool) {
-	c.mtx.Lock()
-	defer c.mtx.Unlock()
-
-	existing, exists := c.children[name]
-	if exists {
-		replaced = existing.UpdateContent(doc, user)
-		return existing, replaced
+	// use Upsert on the index so the whole callback runs while the index is locked.
+	_, err := c.index.Upsert(name, func(key string, currValue *Document, exists bool) (*Document, error) {
+		if exists {
+			// update in-place
+			currValue.UpdateContent(doc, user)
+			d = currValue
+			replaced = true
+			// return the same pointer (modified)
+			return currValue, nil
+		}
+		// create new document with the factory injected into this collection
+		newDoc := NewDocument(c.path+"/"+name, doc, user, c.factory)
+		d = newDoc
+		replaced = false
+		return newDoc, nil
+	})
+	if err != nil {
+		// in this simple flow, we don't expect errors from callback.
+		slog.Error("UpsertDocument: Error upserting document", "error", err)
+		return nil, false
 	}
-	// create new document
-	document := NewDocument(c.path+"/"+name, doc, user)
-	c.children[name] = document
-	return document, false
+	return d, replaced
 }
 
 // DeleteDocument removes a Document from the Collection by name.
 // It returns true if a document was deleted, and nil error for API consistency.
 func (c *Collection) DeleteDocument(name string) (deleted bool, err error) {
-	c.mtx.Lock()
-	defer c.mtx.Unlock()
-	if _, exists := c.children[name]; exists {
-		delete(c.children, name)
-		return true, nil
+	_, removed, err := c.index.Remove(name, func(key string, currValue *Document) error {
+		// no pre-remove checks in default behavior
+		return nil
+	})
+	if err != nil {
+		slog.Error("DeleteDocument: Error deleting document", "error", err)
+		return false, err
 	}
-	return false, nil
+	return removed, nil
 }

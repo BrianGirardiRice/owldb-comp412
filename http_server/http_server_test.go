@@ -10,6 +10,7 @@ import (
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/auth"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database/index"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -35,15 +36,38 @@ func readDataFile(t *testing.T, relPath string) string {
 	return string(b)
 }
 
+// TODO: How do we test without importing?
+type SimpleMapIndexFactory struct{}
+
+// NewDocumentIndex creates a new index for document storage.
+func (f *SimpleMapIndexFactory) NewDocumentIndex() database.DBIndex[string, *database.Document] {
+	return index.NewSimpleMapIndex[string, *database.Document]()
+}
+
+// NewCollectionIndex creates a new index for collection storage.
+func (f *SimpleMapIndexFactory) NewCollectionIndex() database.DBIndex[string, *database.Collection] {
+	return index.NewSimpleMapIndex[string, *database.Collection]()
+}
+
 func TestOptionsMiddlewareWithHttpServerNew(t *testing.T) {
 	// Assume test_files/schemas/schema1.json exists
 	sch := compileSchemaFromFile(t, "../test_files/schemas/schema1.json")
 
-	// Create the top-level http.Handler from http_server.New(schema)
 	// TODO: Are we allowed to import auth in test?
 	store := auth.NewTokenStorage()
 	authSvc := auth.NewAuthService(store)
-	topHandler := New(sch, authSvc)
+
+	// Create the index factory
+	indexFactory := &SimpleMapIndexFactory{}
+
+	// Create our root document which will hold all databases
+	root := database.NewRootDocument(indexFactory)
+
+	// Inject all dependencies
+	h := NewHandler(root, sch, authSvc)
+
+	// Create the top-level http.Handler from http_server.New(http_server.handler)
+	topHandler := New(h)
 
 	req := httptest.NewRequest(http.MethodOptions, "/v1/some-db/some-doc", nil)
 	rec := httptest.NewRecorder()
@@ -59,9 +83,14 @@ func TestOptionsMiddlewareWithHttpServerNew(t *testing.T) {
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
 		t.Fatalf("expected Access-Control-Allow-Origin '*', got %q", got)
 	}
+	if got := rec.Header().Get("Access-Control-Allow-Methods"); !strings.Contains(got, "GET") {
+		t.Fatalf("expected Access-Control-Allow-Methods to contain GET, got %q", got)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(got, "Authorization") {
+		t.Fatalf("expected Access-Control-Allow-Headers to include Authorization, got %q", got)
+	}
 }
 
-// End-to-end happy path using compiled schema and your test_files:
 // - Create a database
 // - Upload a named document (PUT) (data1.json against schema1.json)
 // - Upload an auto-named document (POST)
@@ -72,15 +101,24 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 	schema := compileSchemaFromFile(t, "../test_files/schemas/schema1.json")
 
 	// Create a fresh database root and use the Handler directly for deterministic behavior
-	root := database.NewRootDocument()
+	// TODO: Are we allowed to import auth in test?
 	store := auth.NewTokenStorage()
 	authSvc := auth.NewAuthService(store)
+
+	// Create the index factory
+	indexFactory := &SimpleMapIndexFactory{}
+
+	// Create our root document which will hold all databases
+	root := database.NewRootDocument(indexFactory)
+
+	// Inject all dependencies
 	h := NewHandler(root, schema, authSvc)
+	user := "test_user"
 
 	// Create database: PUT /v1/mydb
 	recCreate := httptest.NewRecorder()
 	reqCreate := httptest.NewRequest(http.MethodPut, "/v1/mydb", nil)
-	h.CreateDatabase(recCreate, reqCreate)
+	h.Put(recCreate, reqCreate, user)
 	if recCreate.Code != http.StatusCreated {
 		t.Fatalf("CreateDatabase: expected %d got %d; body=%s", http.StatusCreated, recCreate.Code, recCreate.Body.String())
 	}
@@ -89,7 +127,7 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 	jsonBody := readDataFile(t, "../test_files/data/data1.json")
 	recUpload := httptest.NewRecorder()
 	reqUpload := httptest.NewRequest(http.MethodPut, "/v1/mydb/doc1", strings.NewReader(jsonBody))
-	h.Put(recUpload, reqUpload)
+	h.Put(recUpload, reqUpload, user)
 
 	if recUpload.Code != http.StatusCreated {
 		t.Fatalf("UploadDocument: expected %d got %d; body=%s", http.StatusCreated, recUpload.Code, recUpload.Body.String())
@@ -105,7 +143,7 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 	// Upload auto-named document: POST /v1/mydb/
 	recPost := httptest.NewRecorder()
 	reqPost := httptest.NewRequest(http.MethodPost, "/v1/mydb/", strings.NewReader(jsonBody))
-	h.Post(recPost, reqPost)
+	h.Post(recPost, reqPost, user)
 
 	if recPost.Code != http.StatusCreated {
 		t.Fatalf("Upload (POST): expected %d got %d; body=%s", http.StatusCreated, recPost.Code, recPost.Body.String())
@@ -121,7 +159,7 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 	// List documents: GET /v1/mydb/
 	recList := httptest.NewRecorder()
 	reqList := httptest.NewRequest(http.MethodGet, "/v1/mydb/", nil)
-	h.Get(recList, reqList)
+	h.Get(recList, reqList, user)
 	if recList.Code != http.StatusOK {
 		t.Fatalf("GetAllDocumentsFromCollection: expected %d got %d; body=%s", http.StatusOK, recList.Code, recList.Body.String())
 	}
@@ -132,14 +170,14 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 	if err := json.Unmarshal(recList.Body.Bytes(), &listed); err != nil {
 		t.Fatalf("GetAllDocumentsFromCollection: returned body is not JSON array: %v; body=%s", err, recList.Body.String())
 	}
-	if len(listed) == 0 {
-		t.Fatalf("expected at least one document in list; got 0")
+	if len(listed) != 2 {
+		t.Fatalf("expected two documents in list; got %d", len(listed))
 	}
 
 	// Delete document: DELETE /v1/mydb/doc1
 	recDel := httptest.NewRecorder()
 	reqDel := httptest.NewRequest(http.MethodDelete, "/v1/mydb/doc1", nil)
-	h.Delete(recDel, reqDel)
+	h.Delete(recDel, reqDel, user)
 	if recDel.Code != http.StatusNoContent {
 		t.Fatalf("DeleteDocument: expected %d got %d; body=%s", http.StatusCreated, recDel.Code, recDel.Body.String())
 	}
@@ -147,7 +185,7 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 	// After deletion, should be 1 document left (from POST)
 	recAfter := httptest.NewRecorder()
 	reqAfter := httptest.NewRequest(http.MethodGet, "/v1/mydb/", nil)
-	h.Get(recAfter, reqAfter)
+	h.Get(recAfter, reqAfter, user)
 	if recAfter.Code != http.StatusOK {
 		t.Fatalf("GetAllDocumentsFromCollection after delete: expected %d got %d; body=%s", http.StatusOK, recAfter.Code, recAfter.Body.String())
 	}
@@ -161,20 +199,29 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 }
 
 // Test that uploading JSON that does NOT satisfy the schema returns a 400 Bad Request.
-// We intentionally compile schema1.json but upload data from data2.json (which — per your note —
+// We intentionally compile schema1.json but upload data from data2.json (which
 // corresponds to schema2.json, so it should fail validation against schema1.json).
 func TestUploadDocument_ValidationFailure(t *testing.T) {
 	schema1 := compileSchemaFromFile(t, "../test_files/schemas/schema1.json")
 
-	root := database.NewRootDocument()
+	// TODO: Are we allowed to import auth in test?
 	store := auth.NewTokenStorage()
 	authSvc := auth.NewAuthService(store)
+
+	// Create the index factory
+	indexFactory := &SimpleMapIndexFactory{}
+
+	// Create our root document which will hold all databases
+	root := database.NewRootDocument(indexFactory)
+
+	// Inject all dependencies
 	h := NewHandler(root, schema1, authSvc)
+	user := "test_user"
 
 	// create db
 	recCreate := httptest.NewRecorder()
 	reqCreate := httptest.NewRequest(http.MethodPut, "/v1/valdberr", nil)
-	h.CreateDatabase(recCreate, reqCreate)
+	h.Put(recCreate, reqCreate, user)
 	if recCreate.Code != http.StatusCreated {
 		t.Fatalf("CreateDatabase: expected %d got %d", http.StatusCreated, recCreate.Code)
 	}
@@ -184,7 +231,7 @@ func TestUploadDocument_ValidationFailure(t *testing.T) {
 
 	recUpload := httptest.NewRecorder()
 	reqUpload := httptest.NewRequest(http.MethodPut, "/v1/valdberr/docX", strings.NewReader(badJSON))
-	h.Put(recUpload, reqUpload)
+	h.Put(recUpload, reqUpload, user)
 
 	// Expect validation failure -> 400 Bad Request
 	if recUpload.Code != http.StatusBadRequest {
