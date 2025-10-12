@@ -22,6 +22,12 @@ type IndexFactory interface {
 	NewCollectionIndex() DBIndex[string, *Collection]
 }
 
+// Get handles GET requests for a specific path "GET /v1/{database}/{path...}".
+// Returns 200 (OK) with the requested document or all documents in
+// the requested collection or database.
+//
+// Returns 400 (Bad Request) if the path is malformed, and 404 (Not Found) if
+// the database/document/collection doesn't exist
 func (rd *RootDocument) Get(w http.ResponseWriter, r *http.Request, username string) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
@@ -98,6 +104,15 @@ func (rd *RootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 	}
 }
 
+// Post handles POST requests to create a new document with a random name
+// "POST /v1/{database}/{path...}".
+// POST generates a random 32-byte name for the new document. Names are
+// re-randomized until a unique name is generated.
+// Returns 201 (Created) with the URI of the newly created document.
+//
+// Returns 400 (Bad Request) if the path is invalid or points to a document,
+// 404 (Not Found) if the parent collection does not exist, and 500 (Internal Server Error)
+// if random name generation or upload fails.
 func (rd *RootDocument) Post(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
@@ -154,6 +169,14 @@ func (rd *RootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 	rd.uploadHandler(w, r, parent, fileName, databaseName, trimmed_path, username, schema)
 }
 
+// Put handles PUT requests to upload a document or collection "PUT /v1/{database}/{path...}".
+// Returns 201 (Created) if a new document/collection is created,
+// 200 (OK) if an existing document is replaced.
+//
+// Returns 400 (Bad Request) if the path is malformed or operation is invalid,
+// 404 (Not Found) if the parent database/collection does not exist,
+// 412 (Precondition Failed) if "mode=nooverwrite" is set and the document exists,
+// and 500 (Internal Server Error) for unexpected errors.
 func (rd *RootDocument) Put(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
 	trimmed := strings.TrimPrefix(r.URL.Path, "/")
 	parts := strings.Split(trimmed, "/")
@@ -167,8 +190,13 @@ func (rd *RootDocument) Put(w http.ResponseWriter, r *http.Request, username str
 	}
 }
 
-// CreateDatabase handles POST requests to create a new top-level database.
-// It fails if a database with the same name already exists.
+// CreateDatabase handles PUT requests to create a new top-level database
+// "PUT /v1/{database}". Returns 201 (Created) with the URI of the newly
+// created database.
+//
+// Returns 400 (Bad Request) if the database name is missing or if a database
+// with the same name already exists, and 500 (Internal Server Error) for
+// unexpected errors.
 func (rd *RootDocument) CreateDatabase(w http.ResponseWriter, r *http.Request, username string) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
@@ -230,6 +258,18 @@ func (rd *RootDocument) PutPath(w http.ResponseWriter, r *http.Request, username
 	rd.uploadHandler(w, r, parent, fileName, databaseName, trimmed_path, username, schema)
 }
 
+// uploadHandler performs the actual upload of a document or collection.
+// This is an internal helper called by PUT and POST handlers.
+// parent must be either *database.Collection (to upload a document) or *database.Document
+// (to create a nested collection). Writes HTTP responses directly.
+//
+// Returns 201 (Created) for new resources, 200 (OK) if an existing document
+// is replaced,
+//
+// Returns 400 (Bad Request) if the path is malformed or operation is invalid,
+// 404 (Not Found) if the parent database/collection does not exist,
+// 412 (Precondition Failed) if "mode=nooverwrite" is set and the document exists,
+// and 500 (Internal Server Error) for unexpected errors.
 func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, parent interface{}, fileName string, databaseName string, trimmed_path string, username string, schema *jsonschema.Schema) {
 	collection, isCollection := parent.(*Collection)
 	document, isDocument := parent.(*Document)
@@ -301,11 +341,17 @@ func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 	}
 }
 
-//NEED TO IMPLEMENT
+// NEED TO IMPLEMENT
 func (rd *RootDocument) Patch(w http.ResponseWriter, r *http.Request, username string) {
 	w.Write([]byte("RootDocument Patch called for user: " + username))
 }
 
+// Delete handles DELETE requests to remove a specific document or collection "DELETE /v1/{database}/{path...}".
+// Returns 204 (No Content) if the deletion is successful.
+//
+// Returns 400 (Bad Request) if the path is malformed,
+// 404 (Not Found) if the target document/collection does not exist,
+// and 500 (Internal Server Error) for unexpected errors.
 func (rd *RootDocument) Delete(w http.ResponseWriter, r *http.Request, username string) {
 	trimmed := strings.TrimPrefix(r.URL.Path, "/")
 	parts := strings.Split(trimmed, "/")
@@ -319,8 +365,11 @@ func (rd *RootDocument) Delete(w http.ResponseWriter, r *http.Request, username 
 	}
 }
 
-// DeleteDatabase permanently removes a top-level database and all its contents.
-// Returns 400 if the database does not exist.
+// DeleteDatabase handles DELETE requests to remove a top-level database "DELETE /v1/{database}".
+// Returns 204 (No Content) if deletion is successful.
+//
+// Returns 400 (Bad Request) if the database does not exist, and 500 (Internal Server Error)
+// for unexpected errors.
 func (rd *RootDocument) DeleteDatabase(w http.ResponseWriter, r *http.Request, username string) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
@@ -424,6 +473,10 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 	w.Write(response)
 }
 
+// generateToken creates a cryptographically secure random string of n bytes,
+// encoded in URL-safe base64 form. Used here for assigning document names.
+//
+// Returns the token string and an error if generation fails. If n <= 0, defaults to 32 bytes.
 func GenerateToken(n int) (string, error) {
 	if n <= 0 {
 		n = 32
