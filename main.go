@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/auth"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/http_server"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -26,6 +27,7 @@ func main() {
 
 	// Your code goes here.
 	var jsonSchemaFilename string
+
 
 	store := auth.NewTokenStorage()
 	authSvc := auth.NewAuthService(store)
@@ -87,7 +89,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	handler := http_server.New(sch, authSvc)
+	root := database.NewRootDocument()
+
+    dbhandler := http_server.NewHandler(root, sch, authSvc)
+	handler := http_server.New(dbhandler, sch, authSvc)
 
 	port = *portFlag
 	server.Addr = fmt.Sprintf("%s%d", "localhost:", port)
