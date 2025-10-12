@@ -50,7 +50,7 @@ func (rd *RootDocument) CreateDatabaseCollection(name string) *Collection {
 	_, err := rd.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
 		// Always create a new collection, effectively overwriting if one exists.
 		// Path is empty string for top-level databases.
-		newC = newCollection("", d.factory)
+		newC = newCollection("", rd.factory)
 		return newC, nil
 	})
 	// Our callback doesn't return — the below code will never run

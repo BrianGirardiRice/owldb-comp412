@@ -14,7 +14,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/auth"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database/index"
