@@ -193,6 +193,7 @@ func (d *Document) InsertCollectionIfNotExists(name string) (c *Collection, err 
 	_, upsertErr := d.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
 		// If the collection already exists, return an error as per the function's contract.
 		if exists {
+			slog.Error("InsertCollectionIfNotExists: collection already exists", "collection_name", name, "parent_path", d.path)
 			return nil, fmt.Errorf("collection already exists: %v", name)
 		}
 		// Otherwise, create the new collection.
