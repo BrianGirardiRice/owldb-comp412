@@ -16,9 +16,26 @@ import (
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/auth"
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database/index"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/http_server"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
+
+// SimpleMapIndexFactory implements database.IndexFactory using SimpleMapIndex.
+// This is the concrete implementation that connects the database package
+// to the index package, following the dependency injection pattern.
+type SimpleMapIndexFactory struct{}
+
+// NewDocumentIndex creates a new index for document storage.
+func (f *SimpleMapIndexFactory) NewDocumentIndex() database.DBIndex[string, *database.Document] {
+	return index.NewSimpleMapIndex[string, *database.Document]()
+}
+
+// NewCollectionIndex creates a new index for collection storage.
+func (f *SimpleMapIndexFactory) NewCollectionIndex() database.DBIndex[string, *database.Collection] {
+	return index.NewSimpleMapIndex[string, *database.Collection]()
+}
 
 func main() {
 	var server http.Server
@@ -27,7 +44,6 @@ func main() {
 
 	// Your code goes here.
 	var jsonSchemaFilename string
-
 
 	store := auth.NewTokenStorage()
 	authSvc := auth.NewAuthService(store)
@@ -89,10 +105,20 @@ func main() {
 		os.Exit(1)
 	}
 
-	root := database.NewRootDocument()
+	// Create the index factory - this is the only place where we import the index package!
+	// This factory will be injected into the database layer, enabling decoupling.
+	indexFactory := &SimpleMapIndexFactory{}
 
-    dbhandler := http_server.NewHandler(root, sch, authSvc)
-	handler := http_server.New(dbhandler, sch, authSvc)
+	// Create our root document which will hold all databases
+	root := database.NewRootDocument(indexFactory)
+
+	// Inject all dependencies
+	h := http_server.NewHandler(root, sch, authSvc)
+
+	// Create the HTTP handler with injected dependencies
+	// Note: You'll need to pass the indexFactory to http_server.New() if it creates
+	// database instances, or create the root document here and pass it to the handler
+	handler := http_server.New(h)
 
 	port = *portFlag
 	server.Addr = fmt.Sprintf("%s%d", "localhost:", port)

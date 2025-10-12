@@ -10,6 +10,7 @@ import (
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/auth"
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database/index"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -35,17 +36,38 @@ func readDataFile(t *testing.T, relPath string) string {
 	return string(b)
 }
 
+// TODO: How do we test without importing?
+type SimpleMapIndexFactory struct{}
+
+// NewDocumentIndex creates a new index for document storage.
+func (f *SimpleMapIndexFactory) NewDocumentIndex() database.DBIndex[string, *database.Document] {
+	return index.NewSimpleMapIndex[string, *database.Document]()
+}
+
+// NewCollectionIndex creates a new index for collection storage.
+func (f *SimpleMapIndexFactory) NewCollectionIndex() database.DBIndex[string, *database.Collection] {
+	return index.NewSimpleMapIndex[string, *database.Collection]()
+}
+
 func TestOptionsMiddlewareWithHttpServerNew(t *testing.T) {
 	// Assume test_files/schemas/schema1.json exists
 	sch := compileSchemaFromFile(t, "../test_files/schemas/schema1.json")
 
 	// TODO: Are we allowed to import auth in test?
-	root := database.NewRootDocument()
 	store := auth.NewTokenStorage()
 	authSvc := auth.NewAuthService(store)
+
+	// Create the index factory
+	indexFactory := &SimpleMapIndexFactory{}
+
+	// Create our root document which will hold all databases
+	root := database.NewRootDocument(indexFactory)
+
+	// Inject all dependencies
 	h := NewHandler(root, sch, authSvc)
 
-	topHandler := New(h, sch, authSvc)
+	// Create the top-level http.Handler from http_server.New(http_server.handler)
+	topHandler := New(h)
 
 	req := httptest.NewRequest(http.MethodOptions, "/v1/some-db/some-doc", nil)
 	rec := httptest.NewRecorder()
@@ -69,7 +91,6 @@ func TestOptionsMiddlewareWithHttpServerNew(t *testing.T) {
 	}
 }
 
-// End-to-end happy path using compiled schema and your test_files:
 // - Create a database
 // - Upload a named document (PUT) (data1.json against schema1.json)
 // - Upload an auto-named document (POST)
@@ -80,9 +101,17 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 	schema := compileSchemaFromFile(t, "../test_files/schemas/schema1.json")
 
 	// Create a fresh database root and use the Handler directly for deterministic behavior
-	root := database.NewRootDocument()
+	// TODO: Are we allowed to import auth in test?
 	store := auth.NewTokenStorage()
 	authSvc := auth.NewAuthService(store)
+
+	// Create the index factory
+	indexFactory := &SimpleMapIndexFactory{}
+
+	// Create our root document which will hold all databases
+	root := database.NewRootDocument(indexFactory)
+
+	// Inject all dependencies
 	h := NewHandler(root, schema, authSvc)
 	user := "test_user"
 
@@ -175,9 +204,17 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 func TestUploadDocument_ValidationFailure(t *testing.T) {
 	schema1 := compileSchemaFromFile(t, "../test_files/schemas/schema1.json")
 
-	root := database.NewRootDocument()
+	// TODO: Are we allowed to import auth in test?
 	store := auth.NewTokenStorage()
 	authSvc := auth.NewAuthService(store)
+
+	// Create the index factory
+	indexFactory := &SimpleMapIndexFactory{}
+
+	// Create our root document which will hold all databases
+	root := database.NewRootDocument(indexFactory)
+
+	// Inject all dependencies
 	h := NewHandler(root, schema1, authSvc)
 	user := "test_user"
 

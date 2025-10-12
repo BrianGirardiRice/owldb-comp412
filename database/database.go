@@ -14,6 +14,14 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
+// IndexFactory creates new index instances for the database package.
+// This enables dependency injection - the concrete index implementation
+// is provided by the caller, main, rather than hardcoded here.
+type IndexFactory interface {
+	NewDocumentIndex() DBIndex[string, *Document]
+	NewCollectionIndex() DBIndex[string, *Collection]
+}
+
 func (rd *RootDocument) Get(w http.ResponseWriter, r *http.Request, username string) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")

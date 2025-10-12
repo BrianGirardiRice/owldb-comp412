@@ -8,20 +8,21 @@ import (
 	"log/slog"
 	"sync"
 	"time"
-
-	// TODO: Get rid of this dependency
-	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database/index"
 )
 
 // BaseDocument is embedded by all document types.
 // It provides child collection management functionality using a concurrent index.
 type BaseDocument struct {
-	index index.DBIndex[string, *Collection] // An index that maps strings (each child is uniquely named) to Doc pointers.
+	index   DBIndex[string, *Collection] // An index that maps strings (each child is uniquely named) to Doc pointers.
+	factory IndexFactory                 // Factory for creating new indexes
 }
 
 // newBaseDocument creates a new BaseDocument with an initialized child index.
-func newBaseDocument() BaseDocument {
-	return BaseDocument{index: index.NewSimpleMapIndex[string, *Collection]()}
+func newBaseDocument(factory IndexFactory) BaseDocument {
+	return BaseDocument{
+		index:   factory.NewCollectionIndex(),
+		factory: factory,
+	}
 }
 
 // GetChildCollectionByName returns the child Collection with the specified name.
@@ -36,8 +37,9 @@ type RootDocument struct {
 }
 
 // NewRootDocument creates and returns a new RootDocument.
-func NewRootDocument() *RootDocument {
-	return &RootDocument{BaseDocument: newBaseDocument()}
+// The factory parameter enables dependency injection of the index implementation.
+func NewRootDocument(factory IndexFactory) *RootDocument {
+	return &RootDocument{BaseDocument: newBaseDocument(factory)}
 }
 
 // CreateDatabaseCollection creates an empty child Collection with the specified name
@@ -47,7 +49,8 @@ func (rd *RootDocument) CreateDatabaseCollection(name string) *Collection {
 	// We use Upsert, which atomically handles the create/update logic.
 	_, err := rd.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
 		// Always create a new collection, effectively overwriting if one exists.
-		newC = newCollection("") // Path is empty string for top-level databases.
+		// Path is empty string for top-level databases.
+		newC = newCollection("", d.factory)
 		return newC, nil
 	})
 	// Our callback doesn't return — the below code will never run
@@ -103,12 +106,11 @@ type Document struct {
 	meta Meta
 }
 
-// NewDocument creates a new Document with the specified path, JSON data, and creator name.
-func NewDocument(path string, doc []byte, creator string) *Document {
-	// TODO: We should probably be doing this under the context of an authenticated user,
-	//  rather than passing the createdBy as a parameter.
+// NewDocument creates a new Document with the specified path, JSON data, creator name, and index factory.
+// The factory parameter enables dependency injection of the index implementation.
+func NewDocument(path string, doc []byte, creator string, factory IndexFactory) *Document {
 	res := &Document{
-		BaseDocument: newBaseDocument(),
+		BaseDocument: newBaseDocument(factory),
 
 		path: path,
 		doc:  doc,
@@ -142,7 +144,7 @@ func (d *Document) CreateChildCollection(name string) *Collection {
 	// We use Upsert, which atomically handles the create/update logic.
 	_, err := d.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
 		// Create a new collection. This will overwrite an existing one with the same name.
-		newC = newCollection(d.path + "/" + name)
+		newC = newCollection(d.path+"/"+name, d.factory)
 		return newC, nil
 	})
 	// Our callback doesn't return — the below code will never run
@@ -194,7 +196,7 @@ func (d *Document) InsertCollectionIfNotExists(name string) (c *Collection, err 
 			return nil, fmt.Errorf("collection already exists: %v", name)
 		}
 		// Otherwise, create the new collection.
-		collection = newCollection(d.path + "/" + name)
+		collection = newCollection(d.path+"/"+name, d.factory)
 		return collection, nil
 	})
 

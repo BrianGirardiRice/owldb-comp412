@@ -1,6 +1,9 @@
 package http_server
 
 import (
+	"cmp"
+	"context"
+	"iter"
 	"log/slog"
 	"net/http"
 	"os"
@@ -10,8 +13,15 @@ import (
 	"strings"
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/logger"
-	"github.com/santhosh-tekuri/jsonschema/v6"
 )
+
+// DBIndex is the interface for database indexes
+type DBIndex[K cmp.Ordered, V any] interface {
+	Upsert(key K, onUpsert func(key K, currValue V, exists bool) (newValue V, err error)) (updated bool, err error)
+	Remove(key K, onRemove func(key K, currValue V) (err error)) (removedValue V, removed bool, err error)
+	Find(key K) (foundValue V, found bool)
+	Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error)
+}
 
 type IAuth interface {
 	Login(w http.ResponseWriter, r *http.Request)
@@ -19,24 +29,23 @@ type IAuth interface {
 	ValidateToken(token string) (string, bool)
 }
 
-// New creates a new http.Handler. You must pass it a schema parameter, to which all uploaded JSON
-// documents will be validated against. You also pass it an auth.
-func New(dbHandler *Handler, schema *jsonschema.Schema, auth IAuth) http.Handler {
+// New creates a new http.Handler. You must pass it a Handler.
+func New(h *Handler) http.Handler {
 	//Setting up logger
 	logOpts := &logger.PrettyHandlerOptions{
 		Level:    slog.LevelDebug, // log level you want
 		Colorize: true,            // true or false
 	}
 
-	handler := logger.NewPrettyHandler(os.Stdout, logOpts)
-	logger := slog.New(handler)
+	logHandler := logger.NewPrettyHandler(os.Stdout, logOpts)
+	logger := slog.New(logHandler)
 	slog.SetDefault(logger)
 
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
 		// Checks auth before running any of these routes since it's required
-		username, ok := authMiddleware(w, r, auth)
+		username, ok := authMiddleware(w, r, h.auth)
 		if !ok {
 			return
 		}
@@ -44,16 +53,16 @@ func New(dbHandler *Handler, schema *jsonschema.Schema, auth IAuth) http.Handler
 		// Passes the username into all of them, even though not required for some of them
 		switch r.Method {
 			case http.MethodGet:
-				dbHandler.Get(w, r, username)
+				h.Get(w, r, username)
 			case http.MethodPost:
-				dbHandler.Post(w, r, username)
+				h.Post(w, r, username)
 			case http.MethodPut:
 				slog.Info("Reached the put")
-				dbHandler.Put(w, r, username)
+				h.Put(w, r, username)
 			case http.MethodPatch:
-				dbHandler.Patch(w, r, username)
+				h.Patch(w, r, username)
 			case http.MethodDelete:
-				dbHandler.Delete(w, r, username)
+				h.Delete(w, r, username)
 			default:
 				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			}
@@ -65,14 +74,14 @@ func New(dbHandler *Handler, schema *jsonschema.Schema, auth IAuth) http.Handler
 			// No middleware required for this route
 			case http.MethodPost:
 				slog.Info("Logging in user")
-				auth.Login(w, r)
+				h.auth.Login(w, r)
 			case http.MethodDelete:
-				username, ok := authMiddleware(w, r, auth)
+				username, ok := authMiddleware(w, r, h.auth)
 				if !ok {
 					return
 				}
 				slog.Info("Logout authorized", "user", username)
-				auth.Logout(w, r)
+				h.auth.Logout(w, r)
 			default:
 				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			}
