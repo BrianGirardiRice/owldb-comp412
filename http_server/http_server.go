@@ -1,3 +1,6 @@
+// Package http_server implements HTTP handlers that interact with the document
+// database. It definds endpoints that call helper functions from database to create,
+// retrieve, upload, modify, and delete databases, collections, and documents.
 package http_server
 
 import (
@@ -14,14 +17,23 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
+// Auth defines the interface for authentication providers.
+// Used as dependency injection to avoid importing from package auth.
+// Implementations must handle login, logout, and token validation.
 type Auth interface {
 	Login(w http.ResponseWriter, r *http.Request)
 	Logout(w http.ResponseWriter, r *http.Request)
 	ValidateToken(token string) (string, bool)
 }
 
-// New creates a new http.Handler. You must pass it a schema parameter, to which all uploaded JSON
-// documents will be validated against. You also pass it an auth.
+// New configures and returns a fully initialized http.Handler for OwlDB.
+// It sets up the request multiplexer, applies authentication and CORS
+// middleware, and connects the REST endpoints to database operations.
+//
+// The provided JSON schema is used to validate all uploaded documents,
+// and the given Auth implementation enforces authentication.
+//
+// Returned handler can be passed directly to http.ListenAndServe.
 func New(schema *jsonschema.Schema, auth Auth) http.Handler {
 	//Setting up logger
 	logOpts := &logger.PrettyHandlerOptions{
@@ -60,7 +72,12 @@ func New(schema *jsonschema.Schema, auth Auth) http.Handler {
 	return optionsMiddleware(wrapped)
 }
 
-// authMiddleware enforces that all requests (except POST /auth and OPTIONS)
+// authMiddleware enforces authentication for all incoming requests except
+// OPTIONS requests and the login endpoint (POST /auth).
+//
+// It expects an Authorization header in the format "Bearer <token>".
+// If the token is missing or invalid, the middleware returns HTTP 401 Unauthorized.
+// On success, it logs the authenticated username and calls the next handler
 func authMiddleware(next http.Handler, authImpl Auth) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -89,7 +106,6 @@ func authMiddleware(next http.Handler, authImpl Auth) http.Handler {
 			return
 		}
 
-
 		slog.Info("Auth header present:", "authHeader", authHeader)
 		token := strings.TrimSpace(authHeader[len("Bearer "):])
 
@@ -111,8 +127,10 @@ func authMiddleware(next http.Handler, authImpl Auth) http.Handler {
 	})
 }
 
-// im looking thru the documentation to see if he specified after permissions for certain methods
-// okok
+// optionsMiddleware handles CORS preflight (OPTIONS) requests for all endpoints.
+// It adds the necessary CORS and Allow headers to the response and terminates
+// OPTIONS requests early with HTTP status 200 (OK). All other requests are passed to
+// the next handler unchanged.
 func optionsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodOptions {

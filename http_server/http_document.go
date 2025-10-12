@@ -18,9 +18,10 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// Package http_server implements HTTP handlers that interact with the document database.
-// It provides functions to create, read, update, and delete databases, collections, and documents.
-// This makes it easier to test and avoids the use of a singleton / global variable for the root.
+// Handler routes HTTP requests to operations on the document database.
+// It holds references to the root document, a JSON schema for validation,
+// and an authentication manager. This makes it easier to test and avoids
+// the use of a singleton / global variable for the root.
 type Handler struct {
 	root   *database.RootDocument
 	schema *jsonschema.Schema
@@ -34,8 +35,12 @@ func NewHandler(root *database.RootDocument, schema *jsonschema.Schema, auth Aut
 	return &Handler{root: root, schema: schema, auth: auth}
 }
 
-// Get handles GET requests for a specific path. Depending on the URL, it can
-// return a single document or all documents in a nested collection.
+// Get handles GET requests for a specific path "GET /v1/{database}/{path...}".
+// Returns 200 (OK) with the requested document or all documents in
+// the requested collection or database.
+//
+// Returns 400 (Bad Request) if the path is malformed, and 404 (Not Found) if
+// the database/document/collection doesn't exist
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
@@ -106,8 +111,13 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// CreateDatabase handles POST requests to create a new top-level database.
-// It fails if a database with the same name already exists.
+// CreateDatabase handles PUT requests to create a new top-level database
+// "PUT /v1/{database}". Returns 201 (Created) with the URI of the newly
+// created database.
+//
+// Returns 400 (Bad Request) if the database name is missing or if a database
+// with the same name already exists, and 500 (Internal Server Error) for
+// unexpected errors.
 func (h *Handler) CreateDatabase(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
@@ -137,8 +147,11 @@ func (h *Handler) CreateDatabase(w http.ResponseWriter, r *http.Request) {
 	w.Write(response)
 }
 
-// DeleteDatabase permanently removes a top-level database and all its contents.
-// Returns 400 if the database does not exist.
+// DeleteDatabase handles DELETE requests to remove a top-level database "DELETE /v1/{database}".
+// Returns 204 (No Content) if deletion is successful.
+//
+// Returns 400 (Bad Request) if the database does not exist, and 500 (Internal Server Error)
+// for unexpected errors.
 func (h *Handler) DeleteDatabase(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
@@ -171,7 +184,14 @@ func (h *Handler) DeleteDatabase(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"message": "Database deleted successfully."}`))
 }
 
-// Uploads a new collection or document to the specified database at the specified path
+// Put handles PUT requests to upload a document or collection "PUT /v1/{database}/{path...}".
+// Returns 201 (Created) if a new document/collection is created,
+// 200 (OK) if an existing document is replaced.
+//
+// Returns 400 (Bad Request) if the path is malformed or operation is invalid,
+// 404 (Not Found) if the parent database/collection does not exist,
+// 412 (Precondition Failed) if "mode=nooverwrite" is set and the document exists,
+// and 500 (Internal Server Error) for unexpected errors.
 func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
@@ -203,6 +223,15 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 	h.uploadHandler(w, r, parent, fileName, databaseName, trimmed_path)
 }
 
+// Post handles POST requests to create a new document with a random name
+// "POST /v1/{database}/{path...}".
+// POST generates a random 32-byte name for the new document. Names are
+// re-randomized until a unique name is generated.
+// Returns 201 (Created) with the URI of the newly created document.
+//
+// Returns 400 (Bad Request) if the path is invalid or points to a document,
+// 404 (Not Found) if the parent collection does not exist, and 500 (Internal Server Error)
+// if random name generation or upload fails.
 func (h *Handler) Post(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
@@ -259,6 +288,18 @@ func (h *Handler) Post(w http.ResponseWriter, r *http.Request) {
 	h.uploadHandler(w, r, parent, fileName, databaseName, trimmed_path)
 }
 
+// uploadHandler performs the actual upload of a document or collection.
+// This is an internal helper called by PUT and POST handlers.
+// parent must be either *database.Collection (to upload a document) or *database.Document
+// (to create a nested collection). Writes HTTP responses directly.
+//
+// Returns 201 (Created) for new resources, 200 (OK) if an existing document
+// is replaced,
+//
+// Returns 400 (Bad Request) if the path is malformed or operation is invalid,
+// 404 (Not Found) if the parent database/collection does not exist,
+// 412 (Precondition Failed) if "mode=nooverwrite" is set and the document exists,
+// and 500 (Internal Server Error) for unexpected errors.
 func (h *Handler) uploadHandler(w http.ResponseWriter, r *http.Request, parent interface{}, fileName string, databaseName string, trimmed_path string) {
 	collection, isCollection := parent.(*database.Collection)
 	document, isDocument := parent.(*database.Document)
@@ -337,6 +378,12 @@ func (h *Handler) uploadHandler(w http.ResponseWriter, r *http.Request, parent i
 	}
 }
 
+// Delete handles DELETE requests to remove a specific document or collection "DELETE /v1/{database}/{path...}".
+// Returns 204 (No Content) if the deletion is successful.
+//
+// Returns 400 (Bad Request) if the path is malformed,
+// 404 (Not Found) if the target document/collection does not exist,
+// and 500 (Internal Server Error) for unexpected errors.
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	path := r.URL.Path
@@ -408,8 +455,11 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	w.Write(response)
 }
 
-// Rahul's GenerateToken, generates a URL-safe base64 encoded securely generated random token
-func GenerateToken(n int) (string, error) {
+// generateToken creates a cryptographically secure random string of n bytes,
+// encoded in URL-safe base64 form. Used here for assigning document names.
+//
+// Returns the token string and an error if generation fails. If n <= 0, defaults to 32 bytes.
+func generateToken(n int) (string, error) {
 	if n <= 0 {
 		n = 32
 	}

@@ -1,6 +1,23 @@
-// This file is a skeleton for your project. You should replace this
-// comment with true documentation.
-
+// Package main provides the entry point for the OwlDB server.
+//
+// This program initializes authentication, loads the provided JSON schema,
+// optionally preloads authentication tokens, and starts an HTTP server that
+// serves the OwlDB API.
+//
+// Usage:
+//
+//	go run . -s <schema-file> [-p <port>] [-t <token-file>]
+//
+// Flags:
+//
+//	-p  Port to listen on (default 3318)
+//	-s  Path to a JSON Schema file (required)
+//	-t  Path to a token file (optional)
+//
+// Examples:
+//
+//	go run main.go -s schema.json
+//	go run main.go -s schema.json -t tokens.json -p 8080
 package main
 
 import (
@@ -19,6 +36,16 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
+// main sets up the OwlDB HTTP server with authentication and schema validation.
+//
+// It performs the following steps:
+//  1. Parses command-line flags for port, schema file, and optional token file.
+//  2. Loads and compiles the provided JSON schema for document validation.
+//  3. Initializes authentication and loads any pre-existing tokens with 24-hour expiry.
+//  4. Constructs the OwlDB HTTP handler via http_server.New().
+//  5. Starts the HTTP server on the given port and listens for shutdown signals.
+//
+// The server gracefully shuts down when it receives an interrupt (Ctrl-C) or SIGTERM.
 func main() {
 	var server http.Server
 	var port int
