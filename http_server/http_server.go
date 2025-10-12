@@ -1,3 +1,6 @@
+// Package http_server implements HTTP handlers that interact with the document
+// database. It definds endpoints that call helper functions from database to create,
+// retrieve, upload, modify, and delete databases, collections, and documents.
 package http_server
 
 import (
@@ -23,6 +26,9 @@ type DBIndex[K cmp.Ordered, V any] interface {
 	Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error)
 }
 
+// IAuth defines the interface for authentication providers.
+// Used as dependency injection to avoid importing from package auth.
+// Implementations must handle login, logout, and token validation.
 type IAuth interface {
 	Login(w http.ResponseWriter, r *http.Request)
 	Logout(w http.ResponseWriter, r *http.Request)
@@ -30,6 +36,14 @@ type IAuth interface {
 }
 
 // New creates a new http.Handler. You must pass it a Handler.
+// It configures and returns a fully initialized http.Handler for OwlDB.
+// It sets up the request multiplexer, applies authentication and CORS
+// middleware, and connects the REST endpoints to database operations.
+//
+// The provided JSON schema is used to validate all uploaded documents,
+// and the given Auth implementation enforces authentication.
+//
+// Returned handler can be passed directly to http.ListenAndServe.
 func New(h *Handler) http.Handler {
 	//Setting up logger
 	logOpts := &logger.PrettyHandlerOptions{
@@ -90,6 +104,12 @@ func New(h *Handler) http.Handler {
 	return optionsMiddleware(mux)
 }
 
+// authMiddleware enforces authentication for all incoming requests except
+// OPTIONS requests and the login endpoint (POST /auth).
+//
+// It expects an Authorization header in the format "Bearer <token>".
+// If the token is missing or invalid, the middleware returns HTTP 401 Unauthorized.
+// On success, it logs the authenticated username and calls the next handler
 func authMiddleware(w http.ResponseWriter, r *http.Request, auth IAuth) (string, bool) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 
@@ -115,8 +135,10 @@ func authMiddleware(w http.ResponseWriter, r *http.Request, auth IAuth) (string,
 	return username, true
 }
 
-// im looking thru the documentation to see if he specified after permissions for certain methods
-// okok
+// optionsMiddleware handles CORS preflight (OPTIONS) requests for all endpoints.
+// It adds the necessary CORS and Allow headers to the response and terminates
+// OPTIONS requests early with HTTP status 200 (OK). All other requests are passed to
+// the next handler unchanged.
 func optionsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodOptions {
