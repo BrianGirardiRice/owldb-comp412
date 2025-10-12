@@ -195,6 +195,7 @@ func (d *Document) InsertCollectionIfNotExists(name string) (c *Collection, err 
 }
 
 // DeleteCollection removes a child Collection by name.
+//
 // Returns true if a collection was deleted.
 func (d *Document) DeleteCollection(name string) (deleted bool, err error) {
 	d.mtx.Lock()
