@@ -23,7 +23,7 @@ type DBIndex[K cmp.Ordered, V any] interface {
 	Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error)
 }
 
-type Auth interface {
+type IAuth interface {
 	Login(w http.ResponseWriter, r *http.Request)
 	Logout(w http.ResponseWriter, r *http.Request)
 	ValidateToken(token string) (string, bool)
@@ -41,76 +41,78 @@ func New(h *Handler) http.Handler {
 	logger := slog.New(logHandler)
 	slog.SetDefault(logger)
 
-	/*// DEBUG for testing
-	data := map[string]string{"bob": "yay"}
-	marshalled, _ := json.Marshal(data)
-
-	collection := root.CreateDatabaseCollection("a")
-	collection.UpsertDocument("b", marshalled)*/
-
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("PUT /v1/{database}", h.CreateDatabase)
-	mux.HandleFunc("PUT /v1/{database}/{path...}", h.Put)
-	mux.HandleFunc("POST /v1/{database}/{path...}", h.Post)
-	mux.HandleFunc("GET /v1/{database}/{path...}", h.Get)
-	mux.HandleFunc("DELETE /v1/{database}", h.DeleteDatabase)
-	mux.HandleFunc("DELETE /v1/{database}/{documentPath...}", h.Delete)
-	mux.HandleFunc("POST /auth", h.auth.Login)
-	mux.HandleFunc("DELETE /auth", h.auth.Logout)
+	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
+		// Checks auth before running any of these routes since it's required
+		username, ok := authMiddleware(w, r, h.auth)
+		if !ok {
+			return
+		}
 
-	wrapped := authMiddleware(mux, h.auth)
-	return optionsMiddleware(wrapped)
+		// Passes the username into all of them, even though not required for some of them
+		switch r.Method {
+			case http.MethodGet:
+				h.Get(w, r, username)
+			case http.MethodPost:
+				h.Post(w, r, username)
+			case http.MethodPut:
+				slog.Info("Reached the put")
+				h.Put(w, r, username)
+			case http.MethodPatch:
+				h.Patch(w, r, username)
+			case http.MethodDelete:
+				h.Delete(w, r, username)
+			default:
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			}
+	})
+
+	// Handles the /auth routes
+	mux.HandleFunc("/auth", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+			// No middleware required for this route
+			case http.MethodPost:
+				slog.Info("Logging in user")
+				h.auth.Login(w, r)
+			case http.MethodDelete:
+				username, ok := authMiddleware(w, r, h.auth)
+				if !ok {
+					return
+				}
+				slog.Info("Logout authorized", "user", username)
+				h.auth.Logout(w, r)
+			default:
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			}
+	})
+
+	return optionsMiddleware(mux)
 }
 
-// authMiddleware enforces that all requests (except POST /auth and OPTIONS)
-func authMiddleware(next http.Handler, authImpl Auth) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		// Allow OPTIONS without auth
-		if r.Method == http.MethodOptions {
-			slog.Info("OPTIONS request")
-			next.ServeHTTP(w, r)
-			return
-		}
+func authMiddleware(w http.ResponseWriter, r *http.Request, auth IAuth) (string, bool) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 
-		// Allow POST /auth (login) without auth
-		path := strings.Trim(r.URL.Path, "/")
-		if r.Method == http.MethodPost && path == "auth" {
-			slog.Info("Login request")
-			next.ServeHTTP(w, r)
-			return
-		}
+	authHeader := r.Header.Get("Authorization")
+	if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
+		http.Error(w, "Unauthorized: missing or invalid Authorization header", http.StatusUnauthorized)
+		return "", false
+	}
 
-		// For all other requests, require Authorization: Bearer <token>
-		slog.Info("Authenticating request", "method", r.Method, "path", r.URL.Path, "header", r.Header)
-		authHeader := r.Header.Get("Authorization")
+	token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+	if token == "" {
+		http.Error(w, "Unauthorized: empty token", http.StatusUnauthorized)
+		return "", false
+	}
 
-		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
-			slog.Error("Unauthorized request", "reason", "missing or invalid Authorization header")
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
-			return
-		}
+	username, ok := auth.ValidateToken(token)
+	if !ok {
+		http.Error(w, "Unauthorized: invalid or expired token", http.StatusUnauthorized)
+		return "", false
+	}
 
-		slog.Info("Auth header present:", "authHeader", authHeader)
-		token := strings.TrimSpace(authHeader[len("Bearer "):])
-
-		if token == "" {
-			slog.Error("Unauthorized request", "reason", "empty token")
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
-			return
-		}
-
-		username, ok := authImpl.ValidateToken(token)
-		if !ok {
-			slog.Error("Unauthorized request", "reason", "invalid token")
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
-			return
-		}
-		// Store username in context for handlers
-		slog.Info("Authorized request", "method", r.Method, "path", r.URL.Path, "user", username)
-		next.ServeHTTP(w, r)
-	})
+	slog.Info("Authorized request", "method", r.Method, "path", r.URL.Path, "user", username)
+	return username, true
 }
 
 // im looking thru the documentation to see if he specified after permissions for certain methods

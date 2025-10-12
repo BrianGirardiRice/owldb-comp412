@@ -44,10 +44,10 @@ func NewRootDocument(factory IndexFactory) *RootDocument {
 
 // CreateDatabaseCollection creates an empty child Collection with the specified name
 // as a top-level database on the root. It overwrites any existing collection with the same name.
-func (d *RootDocument) CreateDatabaseCollection(name string) *Collection {
+func (rd *RootDocument) CreateDatabaseCollection(name string) *Collection {
 	var newC *Collection
 	// We use Upsert, which atomically handles the create/update logic.
-	_, err := d.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
+	_, err := rd.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
 		// Always create a new collection, effectively overwriting if one exists.
 		// Path is empty string for top-level databases.
 		newC = newCollection("", d.factory)
@@ -63,10 +63,10 @@ func (d *RootDocument) CreateDatabaseCollection(name string) *Collection {
 
 // DeleteDatabaseCollection removes the child Collection with the given name
 // from the root. It returns true if the collection was deleted.
-func (d *RootDocument) DeleteDatabaseCollection(name string) (deleted bool) {
+func (rd *RootDocument) DeleteDatabaseCollection(name string) (deleted bool) {
 	// The Remove method's callback is nil since no pre-remove checks are needed.
 	// We only care about the 'removed' boolean that it returns.
-	_, deleted, _ = d.index.Remove(name, nil)
+	_, deleted, _ = rd.index.Remove(name, nil)
 	return deleted
 }
 
