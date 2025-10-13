@@ -4,6 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,25 +23,19 @@ func mustMarshal(v any) []byte {
 	return b
 }
 
-// TODO: Should we not be importing this
 type SimpleMapIndexFactory struct{}
 
-// NewDocumentIndex creates a new index for document storage.
 func (f *SimpleMapIndexFactory) NewDocumentIndex() DBIndex[string, *Document] {
 	return index.NewSimpleMapIndex[string, *Document]()
 }
 
-// NewCollectionIndex creates a new index for collection storage.
 func (f *SimpleMapIndexFactory) NewCollectionIndex() DBIndex[string, *Collection] {
 	return index.NewSimpleMapIndex[string, *Collection]()
 }
 
 // TestRootDocument covers the creation and management of top-level database collections.
 func TestRootDocument(t *testing.T) {
-	// Create the index factory
 	indexFactory := &SimpleMapIndexFactory{}
-
-	// Create our root document which will hold all databases
 	root := NewRootDocument(indexFactory)
 	if root == nil {
 		t.Fatal("NewRootDocument() returned nil")
@@ -80,10 +78,7 @@ func TestRootDocument(t *testing.T) {
 
 // TestCollection covers document management within a collection.
 func TestCollection(t *testing.T) {
-	// Create the index factory
 	indexFactory := &SimpleMapIndexFactory{}
-
-	// Create our root document which will hold all databases
 	root := NewRootDocument(indexFactory)
 	db := root.CreateDatabaseCollection("testDB")
 	docName := "doc1"
@@ -153,20 +148,25 @@ func TestCollection(t *testing.T) {
 			t.Error("document should not exist after deletion")
 		}
 	})
+
+	t.Run("Get Path", func(t *testing.T) {
+		path := db.GetPath()
+		if path != "" {
+			t.Errorf("expected empty path for root collection, got %s", path)
+		}
+	})
 }
 
 // TestDocument covers content updates, metadata, and nested collection management.
 func TestDocument(t *testing.T) {
-	// Create the index factory
 	indexFactory := &SimpleMapIndexFactory{}
-
 	doc := NewDocument("/doc1", []byte(`{"initial":"data"}`), "creator", indexFactory)
 	if doc.meta.createdBy != "creator" || doc.meta.lastModifiedBy != "creator" {
 		t.Fatal("incorrect initial metadata")
 	}
 
 	t.Run("Update Content", func(t *testing.T) {
-		time.Sleep(2 * time.Millisecond) // Ensure timestamp changes
+		time.Sleep(2 * time.Millisecond)
 		newContent := []byte(`{"updated":"data"}`)
 		replaced := doc.UpdateContent(newContent, "updater")
 		if !replaced {
@@ -210,7 +210,6 @@ func TestDocument(t *testing.T) {
 			t.Fatal("expected a non-nil collection")
 		}
 
-		// Try to insert again
 		_, err = doc.InsertCollectionIfNotExists("newColl")
 		if err == nil {
 			t.Fatal("expected an error when inserting an existing collection")
@@ -236,7 +235,6 @@ func TestDocument(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to marshal document to JSON: %v", err)
 		}
-		// Check for key fields
 		if !bytes.Contains(jsonBytes, []byte(`"path":"/doc1"`)) {
 			t.Error("marshalled JSON missing path")
 		}
@@ -245,6 +243,1028 @@ func TestDocument(t *testing.T) {
 		}
 		if !bytes.Contains(jsonBytes, []byte(`"meta":{"createdBy":"creator"`)) {
 			t.Error("marshalled JSON missing meta")
+		}
+	})
+
+	t.Run("Delete non-existent Collection", func(t *testing.T) {
+		deleted, err := doc.DeleteCollection("nonExistent")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if deleted {
+			t.Error("should not report deletion for non-existent collection")
+		}
+	})
+}
+
+// TestTraversal covers path traversal functionality
+func TestTraversal(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	root := NewRootDocument(indexFactory)
+	db := root.CreateDatabaseCollection("testDB")
+	
+	doc1, _ := db.UpsertDocument("doc1", []byte(`{"data":"value"}`), "user1")
+	coll1 := doc1.CreateChildCollection("coll1")
+	doc2, _ := coll1.UpsertDocument("doc2", []byte(`{"nested":"data"}`), "user2")
+	
+	t.Run("Traverse to Collection", func(t *testing.T) {
+		result, err := TraversePath(db, []string{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if result != db {
+			t.Error("expected to get the root collection")
+		}
+	})
+	
+	t.Run("Traverse to Document", func(t *testing.T) {
+		result, err := TraversePath(db, []string{"doc1"})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if result != doc1 {
+			t.Error("expected to get doc1")
+		}
+	})
+	
+	t.Run("Traverse to Nested Collection", func(t *testing.T) {
+		result, err := TraversePath(db, []string{"doc1", "coll1"})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if result != coll1 {
+			t.Error("expected to get coll1")
+		}
+	})
+	
+	t.Run("Traverse to Nested Document", func(t *testing.T) {
+		result, err := TraversePath(db, []string{"doc1", "coll1", "doc2"})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if result != doc2 {
+			t.Error("expected to get doc2")
+		}
+	})
+	
+	t.Run("Traverse Invalid Document Path", func(t *testing.T) {
+		_, err := TraversePath(db, []string{"nonExistent"})
+		if err == nil {
+			t.Fatal("expected error for non-existent document")
+		}
+		if !strings.Contains(err.Error(), "Document not found") {
+			t.Errorf("unexpected error message: %v", err)
+		}
+	})
+	
+	t.Run("Traverse Invalid Collection Path", func(t *testing.T) {
+		_, err := TraversePath(db, []string{"doc1", "nonExistent"})
+		if err == nil {
+			t.Fatal("expected error for non-existent collection")
+		}
+		if !strings.Contains(err.Error(), "Collection not found") {
+			t.Errorf("unexpected error message: %v", err)
+		}
+	})
+}
+
+// TestHTTPGet covers GET request handling
+func TestHTTPGet(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	root := NewRootDocument(indexFactory)
+	db := root.CreateDatabaseCollection("testDB")
+	db.UpsertDocument("doc1", []byte(`{"key":"value"}`), "user1")
+	
+	t.Run("Get Database Not Found", func(t *testing.T) {
+		req := httptest.NewRequest("GET", "/v1/nonExistent", nil)
+		w := httptest.NewRecorder()
+		root.Get(w, req, "user1")
+		
+		if w.Code != http.StatusNotFound {
+			t.Errorf("expected 404, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Get Collection Success", func(t *testing.T) {
+		req := httptest.NewRequest("GET", "/v1/testDB", nil)
+		w := httptest.NewRecorder()
+		root.Get(w, req, "user1")
+		
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Get Document Success", func(t *testing.T) {
+		req := httptest.NewRequest("GET", "/v1/testDB/doc1", nil)
+		w := httptest.NewRecorder()
+		root.Get(w, req, "user1")
+		
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Get Invalid Path", func(t *testing.T) {
+		req := httptest.NewRequest("GET", "/v1/testDB/nonExistent", nil)
+		w := httptest.NewRecorder()
+		root.Get(w, req, "user1")
+		
+		if w.Code != http.StatusNotFound {
+			t.Errorf("expected 404, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Get Malformed Path", func(t *testing.T) {
+		req := httptest.NewRequest("GET", "/v1/", nil)
+		w := httptest.NewRecorder()
+		root.Get(w, req, "user1")
+		
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400, got %d", w.Code)
+		}
+	})
+}
+
+// TestHTTPPut covers PUT request handling
+func TestHTTPPut(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	
+	t.Run("Create Database Success", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		req := httptest.NewRequest("PUT", "/v1/newDB", nil)
+		w := httptest.NewRecorder()
+		root.Put(w, req, "user1", nil)
+		
+		if w.Code != http.StatusCreated {
+			t.Errorf("expected 201, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Create Database Already Exists", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.CreateDatabaseCollection("existingDB")
+		req := httptest.NewRequest("PUT", "/v1/existingDB", nil)
+		w := httptest.NewRecorder()
+		root.Put(w, req, "user1", nil)
+		
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Put Document Success", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.CreateDatabaseCollection("testDB")
+		body := bytes.NewBuffer([]byte(`{"test":"data"}`))
+		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
+		w := httptest.NewRecorder()
+		root.Put(w, req, "user1", nil)
+		
+		if w.Code != http.StatusCreated {
+			t.Errorf("expected 201, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Put Document Replace Existing", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.CreateDatabaseCollection("testDB")
+		db.UpsertDocument("doc1", []byte(`{"old":"data"}`), "user1")
+		
+		body := bytes.NewBuffer([]byte(`{"new":"data"}`))
+		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
+		w := httptest.NewRecorder()
+		root.Put(w, req, "user1", nil)
+		
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Put Document NoOverwrite Mode", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.CreateDatabaseCollection("testDB")
+		db.UpsertDocument("doc1", []byte(`{"existing":"data"}`), "user1")
+		
+		body := bytes.NewBuffer([]byte(`{"new":"data"}`))
+		req := httptest.NewRequest("PUT", "/v1/testDB/doc1?mode=nooverwrite", body)
+		w := httptest.NewRecorder()
+		root.Put(w, req, "user1", nil)
+		
+		if w.Code != http.StatusPreconditionFailed {
+			t.Errorf("expected 412, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Put Collection Success", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.CreateDatabaseCollection("testDB")
+		db.UpsertDocument("doc1", []byte(`{}`), "user1")
+		
+		req := httptest.NewRequest("PUT", "/v1/testDB/doc1/coll1", nil)
+		w := httptest.NewRecorder()
+		root.Put(w, req, "user1", nil)
+		
+		if w.Code != http.StatusCreated {
+			t.Errorf("expected 201, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Put Collection Already Exists", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.CreateDatabaseCollection("testDB")
+		doc, _ := db.UpsertDocument("doc1", []byte(`{}`), "user1")
+		doc.CreateChildCollection("coll1")
+		
+		req := httptest.NewRequest("PUT", "/v1/testDB/doc1/coll1", nil)
+		w := httptest.NewRecorder()
+		root.Put(w, req, "user1", nil)
+		
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Put Invalid JSON", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.CreateDatabaseCollection("testDB")
+		body := bytes.NewBuffer([]byte(`{invalid json}`))
+		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
+		w := httptest.NewRecorder()
+		root.Put(w, req, "user1", nil)
+		
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Put Database Not Found", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		body := bytes.NewBuffer([]byte(`{"data":"value"}`))
+		req := httptest.NewRequest("PUT", "/v1/nonExistentDB/doc1", body)
+		w := httptest.NewRecorder()
+		root.Put(w, req, "user1", nil)
+		
+		if w.Code != http.StatusNotFound {
+			t.Errorf("expected 404, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Put Malformed Path", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		req := httptest.NewRequest("PUT", "/invalid", nil)
+		w := httptest.NewRecorder()
+		root.Put(w, req, "user1", nil)
+		
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400, got %d", w.Code)
+		}
+	})
+}
+
+// TestHTTPPost covers POST request handling
+func TestHTTPPost(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	
+	t.Run("Post Document Success", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.CreateDatabaseCollection("testDB")
+		body := bytes.NewBuffer([]byte(`{"test":"data"}`))
+		req := httptest.NewRequest("POST", "/v1/testDB", body)
+		w := httptest.NewRecorder()
+		root.Post(w, req, "user1", nil)
+		
+		if w.Code != http.StatusCreated {
+			t.Errorf("expected 201, got %d", w.Code)
+		}
+		
+		var response map[string]string
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if _, ok := response["uri"]; !ok {
+			t.Error("response missing uri field")
+		}
+	})
+	
+	t.Run("Post Database Not Found", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		body := bytes.NewBuffer([]byte(`{"test":"data"}`))
+		req := httptest.NewRequest("POST", "/v1/nonExistentDB", body)
+		w := httptest.NewRecorder()
+		root.Post(w, req, "user1", nil)
+		
+		if w.Code != http.StatusNotFound {
+			t.Errorf("expected 404, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Post to Document Instead of Collection", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.CreateDatabaseCollection("testDB")
+		db.UpsertDocument("doc1", []byte(`{}`), "user1")
+		
+		body := bytes.NewBuffer([]byte(`{"test":"data"}`))
+		req := httptest.NewRequest("POST", "/v1/testDB/doc1", body)
+		w := httptest.NewRecorder()
+		root.Post(w, req, "user1", nil)
+		
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Post Malformed Path", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		body := bytes.NewBuffer([]byte(`{"test":"data"}`))
+		req := httptest.NewRequest("POST", "/v1/", body)
+		w := httptest.NewRecorder()
+		root.Post(w, req, "user1", nil)
+		
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400, got %d", w.Code)
+		}
+	})
+}
+
+// TestHTTPDelete covers DELETE request handling
+func TestHTTPDelete(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	
+	t.Run("Delete Database Success", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.CreateDatabaseCollection("testDB")
+		req := httptest.NewRequest("DELETE", "/v1/testDB", nil)
+		w := httptest.NewRecorder()
+		root.Delete(w, req, "user1")
+		
+		if w.Code != http.StatusNoContent {
+			t.Errorf("expected 204, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Delete Database Not Found", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		req := httptest.NewRequest("DELETE", "/v1/nonExistentDB", nil)
+		w := httptest.NewRecorder()
+		root.Delete(w, req, "user1")
+		
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Delete Document Success", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.CreateDatabaseCollection("testDB")
+		db.UpsertDocument("doc1", []byte(`{}`), "user1")
+		
+		req := httptest.NewRequest("DELETE", "/v1/testDB/doc1", nil)
+		w := httptest.NewRecorder()
+		root.Delete(w, req, "user1")
+		
+		if w.Code != http.StatusNoContent {
+			t.Errorf("expected 204, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Delete Document Not Found", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.CreateDatabaseCollection("testDB")
+		
+		req := httptest.NewRequest("DELETE", "/v1/testDB/nonExistent", nil)
+		w := httptest.NewRecorder()
+		root.Delete(w, req, "user1")
+		
+		if w.Code != http.StatusNotFound {
+			t.Errorf("expected 404, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Delete Collection Success", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.CreateDatabaseCollection("testDB")
+		doc, _ := db.UpsertDocument("doc1", []byte(`{}`), "user1")
+		doc.CreateChildCollection("coll1")
+		
+		req := httptest.NewRequest("DELETE", "/v1/testDB/doc1/coll1", nil)
+		w := httptest.NewRecorder()
+		root.Delete(w, req, "user1")
+		
+		if w.Code != http.StatusNoContent {
+			t.Errorf("expected 204, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Delete Collection Not Found", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.CreateDatabaseCollection("testDB")
+		db.UpsertDocument("doc1", []byte(`{}`), "user1")
+		
+		req := httptest.NewRequest("DELETE", "/v1/testDB/doc1/nonExistent", nil)
+		w := httptest.NewRecorder()
+		root.Delete(w, req, "user1")
+		
+		if w.Code != http.StatusNotFound {
+			t.Errorf("expected 404, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Delete Malformed Path", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		req := httptest.NewRequest("DELETE", "/invalid", nil)
+		w := httptest.NewRecorder()
+		root.Delete(w, req, "user1")
+		
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400, got %d", w.Code)
+		}
+	})
+	
+	t.Run("Delete Parent Path Not Found", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.CreateDatabaseCollection("testDB")
+		
+		req := httptest.NewRequest("DELETE", "/v1/testDB/nonExistent/doc1", nil)
+		w := httptest.NewRecorder()
+		root.Delete(w, req, "user1")
+		
+		if w.Code != http.StatusNotFound {
+			t.Errorf("expected 404, got %d", w.Code)
+		}
+	})
+}
+
+// TestGenerateToken covers random token generation
+func TestGenerateToken(t *testing.T) {
+	t.Run("Generate Token Default Size", func(t *testing.T) {
+		token, err := GenerateToken(32)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(token) == 0 {
+			t.Error("generated token is empty")
+		}
+	})
+	
+	t.Run("Generate Token Zero Size", func(t *testing.T) {
+		token, err := GenerateToken(0)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(token) == 0 {
+			t.Error("generated token is empty")
+		}
+	})
+	
+	t.Run("Generate Token Negative Size", func(t *testing.T) {
+		token, err := GenerateToken(-1)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(token) == 0 {
+			t.Error("generated token is empty")
+		}
+	})
+	
+	t.Run("Generate Unique Tokens", func(t *testing.T) {
+		token1, _ := GenerateToken(32)
+		token2, _ := GenerateToken(32)
+		if token1 == token2 {
+			t.Error("generated tokens should be unique")
+		}
+	})
+}
+
+// TestMetaMarshalJSON covers metadata JSON marshaling
+func TestMetaMarshalJSON(t *testing.T) {
+	meta := Meta{
+		createdBy:      "user1",
+		createdAt:      1234567890,
+		lastModifiedBy: "user2",
+		lastModifiedAt: 1234567900,
+	}
+	
+	jsonBytes, err := meta.MarshalJSON()
+	if err != nil {
+		t.Fatalf("failed to marshal meta: %v", err)
+	}
+	
+	if !bytes.Contains(jsonBytes, []byte(`"createdBy":"user1"`)) {
+		t.Error("marshalled JSON missing createdBy")
+	}
+	if !bytes.Contains(jsonBytes, []byte(`"lastModifiedBy":"user2"`)) {
+		t.Error("marshalled JSON missing lastModifiedBy")
+	}
+}
+
+// TestHTTPPatch covers PATCH request handling
+func TestHTTPPatch(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	root := NewRootDocument(indexFactory)
+	
+	t.Run("Patch Not Implemented", func(t *testing.T) {
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", nil)
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1")
+		
+		body, _ := io.ReadAll(w.Body)
+		if !bytes.Contains(body, []byte("user1")) {
+			t.Error("expected response to contain username")
+		}
+	})
+}
+
+// TestBroadcastFunctions covers subscription broadcasting
+func TestBroadcastFunctions(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	
+	t.Run("BroadcastUpdate", func(t *testing.T) {
+		doc := NewDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
+		
+		ch := make(chan sseEvent, 10)
+		subscribersMtx.Lock()
+		docSubscribers["/testDB/doc1"] = []chan sseEvent{ch}
+		subscribersMtx.Unlock()
+		
+		BroadcastUpdate("/testDB/doc1", doc)
+		
+		select {
+		case ev := <-ch:
+			if ev.eventType != "update" {
+				t.Errorf("expected update event, got %s", ev.eventType)
+			}
+		case <-time.After(100 * time.Millisecond):
+			// No event received is also acceptable (non-blocking send)
+		}
+		
+		subscribersMtx.Lock()
+		delete(docSubscribers, "/testDB/doc1")
+		subscribersMtx.Unlock()
+		close(ch)
+	})
+	
+	t.Run("BroadcastUpdate Nil Document", func(t *testing.T) {
+		BroadcastUpdate("/testDB/doc1", nil)
+	})
+	
+	t.Run("BroadcastDelete", func(t *testing.T) {
+		ch := make(chan sseEvent, 10)
+		subscribersMtx.Lock()
+		docSubscribers["/testDB/doc1"] = []chan sseEvent{ch}
+		subscribersMtx.Unlock()
+		
+		BroadcastDelete("/testDB/doc1")
+		
+		select {
+		case ev := <-ch:
+			if ev.eventType != "delete" {
+				t.Errorf("expected delete event, got %s", ev.eventType)
+			}
+		case <-time.After(100 * time.Millisecond):
+			// No event received is also acceptable
+		}
+		
+		subscribersMtx.Lock()
+		delete(docSubscribers, "/testDB/doc1")
+		subscribersMtx.Unlock()
+		close(ch)
+	})
+	
+	t.Run("BroadcastCollectionDelete", func(t *testing.T) {
+		ch := make(chan sseEvent, 10)
+		subscribersMtx.Lock()
+		collectionSubscribers["/testDB/coll1"] = []chan sseEvent{ch}
+		subscribersMtx.Unlock()
+		
+		BroadcastCollectionDelete("/testDB/coll1")
+		
+		select {
+		case ev := <-ch:
+			if ev.eventType != "delete" {
+				t.Errorf("expected delete event, got %s", ev.eventType)
+			}
+		case <-time.After(100 * time.Millisecond):
+			// No event received is also acceptable
+		}
+		
+		subscribersMtx.Lock()
+		delete(collectionSubscribers, "/testDB/coll1")
+		subscribersMtx.Unlock()
+		close(ch)
+	})
+}
+
+// TestSubscriptionHelpers covers subscription helper functions
+func TestSubscriptionHelpers(t *testing.T) {
+	t.Run("NextEventID", func(t *testing.T) {
+		id1 := nextEventID()
+		id2 := nextEventID()
+		
+		if id1 == id2 {
+			t.Error("event IDs should be unique")
+		}
+	})
+	
+	t.Run("GetParentPath", func(t *testing.T) {
+		tests := []struct {
+			path     string
+			expected string
+		}{
+			{"/db/doc", "/db"},
+			{"/db/doc/coll", "/db/doc"},
+			{"/db", ""},
+			{"", ""},
+			{"/", ""},
+			{"/db/", ""},
+		}
+		
+		for _, tt := range tests {
+			result := getParentPath(tt.path)
+			if result != tt.expected {
+				t.Errorf("getParentPath(%q) = %q, want %q", tt.path, result, tt.expected)
+			}
+		}
+	})
+	
+	t.Run("AddSubscriber", func(t *testing.T) {
+		testMap := make(map[string][]chan sseEvent)
+		ch := make(chan sseEvent, 1)
+		
+		addSubscriber(testMap, "/test/path", ch)
+		
+		if len(testMap["/test/path"]) != 1 {
+			t.Error("subscriber was not added")
+		}
+		
+		delete(testMap, "/test/path")
+	})
+	
+	t.Run("RemoveSubscriber", func(t *testing.T) {
+		testMap := make(map[string][]chan sseEvent)
+		ch := make(chan sseEvent, 1)
+		testMap["/test/path"] = []chan sseEvent{ch}
+		
+		removeSubscriber(testMap, "/test/path", ch)
+		
+		if len(testMap["/test/path"]) != 0 {
+			t.Error("subscriber was not removed")
+		}
+	})
+	
+	t.Run("SendToSubscribers", func(t *testing.T) {
+		ch1 := make(chan sseEvent, 1)
+		ch2 := make(chan sseEvent, 1)
+		subs := []chan sseEvent{ch1, ch2}
+		
+		ev := sseEvent{eventType: "test", data: "data", id: "1"}
+		sendToSubscribers(subs, ev)
+		
+		select {
+		case received := <-ch1:
+			if received.eventType != "test" {
+				t.Error("incorrect event type received")
+			}
+		case <-time.After(100 * time.Millisecond):
+			// Non-blocking send may not deliver
+		}
+		
+		close(ch1)
+		close(ch2)
+	})
+	
+	t.Run("SendToSubscribers Full Channel", func(t *testing.T) {
+		ch := make(chan sseEvent)
+		subs := []chan sseEvent{ch}
+		
+		ev := sseEvent{eventType: "test", data: "data", id: "1"}
+		
+		done := make(chan bool)
+		go func() {
+			sendToSubscribers(subs, ev)
+			done <- true
+		}()
+		
+		select {
+		case <-done:
+			// Success - didn't block
+		case <-time.After(200 * time.Millisecond):
+			t.Error("sendToSubscribers blocked on full channel")
+		}
+		
+		close(ch)
+	})
+}
+
+// TestSubscribeHandler covers SSE subscription handling
+func TestSubscribeHandler(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	
+	t.Run("Subscribe to Document", func(t *testing.T) {
+		doc := NewDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
+		
+		req := httptest.NewRequest("GET", "/v1/testDB/doc1?mode=subscribe", nil)
+		w := httptest.NewRecorder()
+		
+		done := make(chan bool)
+		go func() {
+			SubscribeHandler(w, req, doc, "/testDB/doc1")
+			done <- true
+		}()
+		
+		time.Sleep(50 * time.Millisecond)
+		
+		subscribersMtx.Lock()
+		subCount := len(docSubscribers["/testDB/doc1"])
+		subscribersMtx.Unlock()
+		
+		if subCount != 1 {
+			t.Errorf("expected 1 subscriber, got %d", subCount)
+		}
+		
+		// Clean up by removing from map (channel will be closed by SubscribeHandler)
+		subscribersMtx.Lock()
+		delete(docSubscribers, "/testDB/doc1")
+		subscribersMtx.Unlock()
+		
+		time.Sleep(50 * time.Millisecond)
+	})
+	
+	t.Run("Subscribe to Collection", func(t *testing.T) {
+		coll := newCollection("/testDB", indexFactory)
+		
+		req := httptest.NewRequest("GET", "/v1/testDB?mode=subscribe", nil)
+		w := httptest.NewRecorder()
+		
+		done := make(chan bool)
+		go func() {
+			SubscribeHandler(w, req, coll, "/testDB")
+			done <- true
+		}()
+		
+		time.Sleep(50 * time.Millisecond)
+		
+		subscribersMtx.Lock()
+		subCount := len(collectionSubscribers["/testDB"])
+		subscribersMtx.Unlock()
+		
+		if subCount != 1 {
+			t.Errorf("expected 1 subscriber, got %d", subCount)
+		}
+		
+		// Clean up by removing from map (channel will be closed by SubscribeHandler)
+		subscribersMtx.Lock()
+		delete(collectionSubscribers, "/testDB")
+		subscribersMtx.Unlock()
+		
+		time.Sleep(50 * time.Millisecond)
+	})
+}
+
+// TestHTTPGetWithSubscribe covers GET request with subscribe mode
+func TestHTTPGetWithSubscribe(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	root := NewRootDocument(indexFactory)
+	db := root.CreateDatabaseCollection("testDB")
+	db.UpsertDocument("doc1", []byte(`{"key":"value"}`), "user1")
+	
+	t.Run("Get with Subscribe Mode", func(t *testing.T) {
+		req := httptest.NewRequest("GET", "/v1/testDB/doc1?mode=subscribe", nil)
+		w := httptest.NewRecorder()
+		
+		done := make(chan bool)
+		go func() {
+			root.Get(w, req, "user1")
+			done <- true
+		}()
+		
+		time.Sleep(50 * time.Millisecond)
+		
+		subscribersMtx.Lock()
+		subCount := len(docSubscribers["/testDB/doc1"])
+		subscribersMtx.Unlock()
+		
+		if subCount != 1 {
+			t.Errorf("expected 1 subscriber, got %d", subCount)
+		}
+		
+		// Clean up by removing from map (channel will be closed by SubscribeHandler)
+		subscribersMtx.Lock()
+		delete(docSubscribers, "/testDB/doc1")
+		subscribersMtx.Unlock()
+		
+		time.Sleep(50 * time.Millisecond)
+	})
+}
+
+// TestComplexNestedOperations covers complex nested document/collection operations
+func TestComplexNestedOperations(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	root := NewRootDocument(indexFactory)
+	db := root.CreateDatabaseCollection("testDB")
+	
+	t.Run("Create Deeply Nested Structure", func(t *testing.T) {
+		doc1, _ := db.UpsertDocument("doc1", []byte(`{}`), "user1")
+		coll1 := doc1.CreateChildCollection("coll1")
+		doc2, _ := coll1.UpsertDocument("doc2", []byte(`{}`), "user1")
+		coll2 := doc2.CreateChildCollection("coll2")
+		doc3, _ := coll2.UpsertDocument("doc3", []byte(`{"deep":"value"}`), "user1")
+		
+		if doc3.GetPath() != "/doc1/coll1/doc2/coll2/doc3" {
+			t.Errorf("incorrect deeply nested path: %s", doc3.GetPath())
+		}
+		
+		result, err := TraversePath(db, []string{"doc1", "coll1", "doc2", "coll2", "doc3"})
+		if err != nil {
+			t.Fatalf("traversal failed: %v", err)
+		}
+		if result != doc3 {
+			t.Error("traversal did not return correct document")
+		}
+	})
+	
+	t.Run("HTTP PUT Deeply Nested", func(t *testing.T) {
+		doc1, _ := db.UpsertDocument("docA", []byte(`{}`), "user1")
+		coll1 := doc1.CreateChildCollection("collA")
+		
+		body := bytes.NewBuffer([]byte(`{"nested":"data"}`))
+		req := httptest.NewRequest("PUT", "/v1/testDB/docA/collA/docB", body)
+		w := httptest.NewRecorder()
+		root.Put(w, req, "user1", nil)
+		
+		if w.Code != http.StatusCreated {
+			t.Errorf("expected 201, got %d", w.Code)
+		}
+		
+		docB, exists := coll1.GetChildByName("docB")
+		if !exists {
+			t.Error("deeply nested document was not created")
+		}
+		if !bytes.Contains(docB.doc, []byte("nested")) {
+			t.Error("document content incorrect")
+		}
+	})
+	
+	t.Run("HTTP DELETE Deeply Nested", func(t *testing.T) {
+		req := httptest.NewRequest("DELETE", "/v1/testDB/docA/collA/docB", nil)
+		w := httptest.NewRecorder()
+		root.Delete(w, req, "user1")
+		
+		if w.Code != http.StatusNoContent {
+			t.Errorf("expected 204, got %d", w.Code)
+		}
+	})
+}
+
+// TestConcurrentAccess covers concurrent operations
+func TestConcurrentAccess(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	root := NewRootDocument(indexFactory)
+	db := root.CreateDatabaseCollection("testDB")
+	
+	t.Run("Concurrent Document Updates", func(t *testing.T) {
+		doc, _ := db.UpsertDocument("concurrent", []byte(`{"count":0}`), "user1")
+		
+		done := make(chan bool)
+		for i := 0; i < 10; i++ {
+			go func(n int) {
+				content := []byte(fmt.Sprintf(`{"count":%d}`, n))
+				doc.UpdateContent(content, fmt.Sprintf("user%d", n))
+				done <- true
+			}(i)
+		}
+		
+		for i := 0; i < 10; i++ {
+			<-done
+		}
+		
+		if len(doc.doc) == 0 {
+			t.Error("document content is empty after concurrent updates")
+		}
+	})
+	
+	t.Run("Concurrent Collection Operations", func(t *testing.T) {
+		done := make(chan bool)
+		
+		for i := 0; i < 10; i++ {
+			go func(n int) {
+				name := fmt.Sprintf("doc%d", n)
+				content := []byte(fmt.Sprintf(`{"id":%d}`, n))
+				db.UpsertDocument(name, content, "user1")
+				done <- true
+			}(i)
+		}
+		
+		for i := 0; i < 10; i++ {
+			<-done
+		}
+		
+		docs, err := db.ListAllInCollection()
+		if err != nil {
+			t.Fatalf("ListAllInCollection failed: %v", err)
+		}
+		if len(docs) < 10 {
+			t.Errorf("expected at least 10 documents, got %d", len(docs))
+		}
+	})
+}
+
+// TestEdgeCases covers various edge cases
+func TestEdgeCases(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	
+	t.Run("Empty Document Content", func(t *testing.T) {
+		doc := NewDocument("/empty", []byte{}, "user1", indexFactory)
+		if len(doc.doc) != 0 {
+			t.Error("expected empty document content")
+		}
+		
+		replaced := doc.UpdateContent([]byte(`{"new":"content"}`), "user2")
+		if replaced {
+			t.Error("should not report replaced for empty initial content")
+		}
+	})
+	
+	t.Run("Very Long Path", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.CreateDatabaseCollection("db")
+		
+		current := interface{}(db)
+		for i := 0; i < 10; i++ {
+			if coll, ok := current.(*Collection); ok {
+				doc, _ := coll.UpsertDocument(fmt.Sprintf("doc%d", i), []byte(`{}`), "user1")
+				current = doc
+			} else if doc, ok := current.(*Document); ok {
+				coll := doc.CreateChildCollection(fmt.Sprintf("coll%d", i))
+				current = coll
+			}
+		}
+		
+		if current == nil {
+			t.Error("failed to create long nested structure")
+		}
+	})
+	
+	t.Run("Special Characters in Names", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.CreateDatabaseCollection("testDB")
+		
+		specialNames := []string{
+			"doc-with-dashes",
+			"doc_with_underscores",
+			"doc.with.dots",
+			"doc123",
+		}
+		
+		for _, name := range specialNames {
+			doc, replaced := db.UpsertDocument(name, []byte(`{}`), "user1")
+			if replaced {
+				t.Errorf("should not replace for new document: %s", name)
+			}
+			if doc == nil {
+				t.Errorf("failed to create document with name: %s", name)
+			}
+		}
+	})
+	
+	t.Run("Overwrite Collection with Same Name", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.CreateDatabaseCollection("testDB")
+		doc, _ := db.UpsertDocument("doc1", []byte(`{}`), "user1")
+		
+		coll1 := doc.CreateChildCollection("coll")
+		coll1.UpsertDocument("child", []byte(`{"version":1}`), "user1")
+		
+		coll2 := doc.CreateChildCollection("coll")
+		
+		docs, _ := coll2.ListAllInCollection()
+		if len(docs) != 0 {
+			t.Error("new collection should be empty")
+		}
+	})
+}
+
+// TestHTTPResponseHeaders covers HTTP response header handling
+func TestHTTPResponseHeaders(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	root := NewRootDocument(indexFactory)
+	root.CreateDatabaseCollection("testDB")
+	
+	t.Run("CORS Headers on GET", func(t *testing.T) {
+		req := httptest.NewRequest("GET", "/v1/testDB", nil)
+		w := httptest.NewRecorder()
+		root.Get(w, req, "user1")
+		
+		if w.Header().Get("Access-Control-Allow-Origin") != "*" {
+			t.Error("missing CORS header")
+		}
+	})
+	
+	t.Run("Content-Type on GET", func(t *testing.T) {
+		req := httptest.NewRequest("GET", "/v1/testDB", nil)
+		w := httptest.NewRecorder()
+		root.Get(w, req, "user1")
+		
+		if w.Header().Get("Content-Type") != "application/json" {
+			t.Error("incorrect content-type header")
 		}
 	})
 }

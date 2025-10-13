@@ -168,7 +168,7 @@ func (rd *RootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 			slog.Error("Post: error generating document name:")
 			return
 		}
-		_, exists := parentCollection.GetChildByName(fileName)
+		_, exists := parentCollection.GetChildByName(randName)
 		if !exists {
 			fileName = randName
 			break
@@ -310,13 +310,24 @@ func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			return
 		}
 
-		// Validate the document against the provided schema.
-		if err := docValue.Validate(schema); err != nil {
-			slog.Error("document failed schema validation", "error", err)
-			validationErr := fmt.Sprintf(`{"error": "document failed validation: %s"}`, err)
-			http.Error(w, validationErr, http.StatusBadRequest)
-			return
+		//CHOOSE BETWEEN ONE OF THESE TWO
+
+		// Validate the document against the provided schema (only if schema is not nil).
+		if schema != nil {
+			if err := docValue.Validate(schema); err != nil {
+				slog.Error("document failed schema validation", "error", err)
+				validationErr := fmt.Sprintf(`{"error": "document failed validation: %s"}`, err)
+				http.Error(w, validationErr, http.StatusBadRequest)
+				return
+			}
 		}
+		// Validate the document against the provided schema.
+		// if err := docValue.Validate(schema); err != nil {
+		// 	slog.Error("document failed schema validation", "error", err)
+		// 	validationErr := fmt.Sprintf(`{"error": "document failed validation: %s"}`, err)
+		// 	http.Error(w, validationErr, http.StatusBadRequest)
+		// 	return
+		// }
 
 		document, replaced := collection.UpsertDocument(fileName, bytes, username)
 		response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + document.GetPath()})
