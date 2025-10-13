@@ -12,36 +12,36 @@ import (
 	"time"
 )
 
-// TokenStore defines an interface for managing authentication tokens.
+// tokenStore defines an interface for managing authentication tokens.
 // The storage mechanism is abstract, enabling different implementations
-type TokenStore interface {
+type tokenStore interface {
 	Save(token string, user string, expiry time.Time) error
-	Get(token string) (Token, bool, error)
+	Get(token string) (token, bool, error)
 	Delete(token string) (bool, error)
 }
 
-// Token represents an issued authentication token along with its metadata.
+// token represents an issued authentication token along with its metadata.
 // (user and expiry time).
-type Token struct {
+type token struct {
 	User      string
 	CreatedAt time.Time
 	Expiry    time.Time
 }
 
-// TokenStorage is an in-memory implementation of TokenStore.
+// tokenStorage is an in-memory implementation of tokenStore.
 // It is safe for concurrent use. It automatically removes expired tokens
 // every 30 minutes via a background cleanup goroutine.
-type TokenStorage struct {
+type tokenStorage struct {
 	mtx    sync.RWMutex
-	tokens map[string]Token
+	tokens map[string]token
 }
 
-// NewTokenStorage constructs and returns a new TokenStorage. It launches a cleanup
+// NewTokenStorage constructs and returns a new tokenStorage. It launches a cleanup
 // goroutine that periodically removes expired tokens
 // from memory every 30 minutes. This method should be called once per
 // server instance.
-func NewTokenStorage() *TokenStorage {
-	s := &TokenStorage{tokens: make(map[string]Token)}
+func NewTokenStorage() *tokenStorage {
+	s := &tokenStorage{tokens: make(map[string]token)}
 	// start a janitor to cleanup expired tokens every 30 min
 	go func() {
 		ticker := time.NewTicker(30 * time.Minute)
@@ -62,13 +62,13 @@ func NewTokenStorage() *TokenStorage {
 
 // Save stores a new token for a given user with an expiry time.
 // Returns an error if the token already exists.
-func (s *TokenStorage) Save(token string, user string, expiry time.Time) error {
+func (s *tokenStorage) Save(tok string, user string, expiry time.Time) error {
 	s.mtx.Lock()
 	defer s.mtx.Unlock()
-	if _, exists := s.tokens[token]; exists {
+	if _, exists := s.tokens[tok]; exists {
 		return errors.New("token already exists")
 	}
-	s.tokens[token] = Token{User: user, CreatedAt: time.Now().UTC(), Expiry: expiry}
+	s.tokens[tok] = token{User: user, CreatedAt: time.Now().UTC(), Expiry: expiry}
 	return nil
 }
 
@@ -76,7 +76,7 @@ func (s *TokenStorage) Save(token string, user string, expiry time.Time) error {
 //
 // Returns the token, a boolean indicating if it was found, and an error
 // (should always be nil for in-memory storage).
-func (s *TokenStorage) Get(token string) (Token, bool, error) {
+func (s *tokenStorage) Get(token string) (token, bool, error) {
 	s.mtx.RLock()
 	defer s.mtx.RUnlock()
 	t, ok := s.tokens[token]
@@ -86,7 +86,7 @@ func (s *TokenStorage) Get(token string) (Token, bool, error) {
 // Delete removes a token by value.
 //
 // Returns true if the token was successfully deleted, or false if it was not found.
-func (s *TokenStorage) Delete(token string) (bool, error) {
+func (s *tokenStorage) Delete(token string) (bool, error) {
 	s.mtx.Lock()
 	defer s.mtx.Unlock()
 	if _, ok := s.tokens[token]; !ok {

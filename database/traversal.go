@@ -47,7 +47,7 @@ func traverseDoc(doc *Document, parts []string) (interface{}, error) {
 	if len(parts) == 0 { //Traversal is at target Document
 		return doc, nil
 	}
-	coll, collExists := doc.GetChildCollectionByName(parts[0])
+	coll, collExists := doc.getChildCollectionByName(parts[0])
 	if !collExists {
 		return nil, errors.New("Collection not found: " + parts[0])
 	}

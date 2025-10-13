@@ -1,5 +1,3 @@
-// TODO: We want to rename this file? since it refers to more than documents
-
 // Package http_server implements HTTP handlers that interact with the document
 // database. It defines endpoints that call helper functions from the database
 // package to create, retrieve, upload, modify, and delete databases,

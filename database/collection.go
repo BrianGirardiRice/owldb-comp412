@@ -25,14 +25,14 @@ type DBIndex[K cmp.Ordered, V any] interface {
 type Collection struct {
 	path    string                     // The path is a string
 	index   DBIndex[string, *Document] // An index that maps strings (each child is uniquely named) to Doc pointers.
-	factory IndexFactory               // Factory for creating new indexes for child collections
+	factory indexFactory               // Factory for creating new indexes for child collections
 }
 
 // newCollection creates a new Collection with the specified path and factory.
 //
 // This function is internal — Collections should be created through Documents or
 // the RootDocument rather than directly.
-func newCollection(path string, factory IndexFactory) *Collection {
+func newCollection(path string, factory indexFactory) *Collection {
 	return &Collection{
 		path:    path,
 		factory: factory,
@@ -81,14 +81,14 @@ func (c *Collection) upsertDocument(name string, doc []byte, user string) (d *Do
 	_, err := c.index.Upsert(name, func(key string, currValue *Document, exists bool) (*Document, error) {
 		if exists {
 			// update in-place
-			currValue.UpdateContent(doc, user)
+			currValue.updateContent(doc, user)
 			d = currValue
 			replaced = true
 			// return the same pointer (modified)
 			return currValue, nil
 		}
 		// create new document with the factory injected into this collection
-		newDoc := NewDocument(c.path+"/"+name, doc, user, c.factory)
+		newDoc := newDocument(c.path+"/"+name, doc, user, c.factory)
 		d = newDoc
 		replaced = false
 		return newDoc, nil

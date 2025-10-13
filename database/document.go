@@ -13,44 +13,44 @@ import (
 	"time"
 )
 
-// BaseDocument is embedded by all document types.
+// baseDocument is embedded by all document types.
 // It provides child collection management functionality using a concurrent index.
-type BaseDocument struct {
+type baseDocument struct {
 	index   DBIndex[string, *Collection] // An index that maps strings (each child is uniquely named) to Doc pointers.
-	factory IndexFactory                 // Factory for creating new indexes
+	factory indexFactory                 // Factory for creating new indexes
 }
 
 // newBaseDocument creates a new BaseDocument with an initialized child index.
 //
 // Returns the constructed BaseDocument.
-func newBaseDocument(factory IndexFactory) BaseDocument {
-	return BaseDocument{
+func newBaseDocument(factory indexFactory) baseDocument {
+	return baseDocument{
 		index:   factory.NewCollectionIndex(),
 		factory: factory,
 	}
 }
 
-// GetChildCollectionByName returns the child Collection with the specified name,
+// getChildCollectionByName returns the child Collection with the specified name,
 // along with a boolean indicating whether the collection exists.
-func (d *BaseDocument) GetChildCollectionByName(name string) (c *Collection, exists bool) {
+func (d *baseDocument) getChildCollectionByName(name string) (c *Collection, exists bool) {
 	return d.index.Find(name)
 }
 
-// RootDocument represents the root containing all databases.
-type RootDocument struct {
-	BaseDocument
+// rootDocument represents the root containing all databases.
+type rootDocument struct {
+	baseDocument
 }
 
 // NewRootDocument creates and returns a new RootDocument.
 // The factory parameter enables dependency injection of the index implementation.
-func NewRootDocument(factory IndexFactory) *RootDocument {
-	return &RootDocument{BaseDocument: newBaseDocument(factory)}
+func NewRootDocument(factory indexFactory) *rootDocument {
+	return &rootDocument{baseDocument: newBaseDocument(factory)}
 }
 
 // createDatabaseCollection creates or replaces a top-level Collection under the
 // root. This operation is atomic and overwrites any existing database with the
 // same name.
-func (rd *RootDocument) createDatabaseCollection(name string) *Collection {
+func (rd *rootDocument) createDatabaseCollection(name string) *Collection {
 	var newC *Collection
 	// We use Upsert, which atomically handles the create/update logic.
 	_, err := rd.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
@@ -69,7 +69,7 @@ func (rd *RootDocument) createDatabaseCollection(name string) *Collection {
 
 // deleteDatabaseCollection removes a top-level Collection (database) by name.
 // Returns true if a collection was successfully deleted.
-func (rd *RootDocument) deleteDatabaseCollection(name string) (deleted bool) {
+func (rd *rootDocument) deleteDatabaseCollection(name string) (deleted bool) {
 	// The Remove method's callback is nil since no pre-remove checks are needed.
 	// We only care about the 'removed' boolean that it returns.
 	_, deleted, _ = rd.index.Remove(name, nil)
@@ -85,8 +85,15 @@ type Meta struct {
 	lastModifiedAt int64
 }
 
-// MarshalJSON converts the Meta struct into JSON with exported field names.
-func (m Meta) MarshalJSON() ([]byte, error) {
+// marshalJSON converts the Meta struct into JSON with exported field names.
+// This is necessary because Meta's fields are unexported and cannot be directly
+// marshalled by the encoding/json package.
+//
+// Called by marshalJSON run on a document object as a helper function.
+//
+// Returns a list of bytes representing the JSON encoded metadata, or a non-nil
+// error if marshalling fails.
+func (m Meta) marshalJSON() ([]byte, error) {
 	// Create a struct that has public fields solely for the sake of marshalling
 	type exportMeta struct {
 		CreatedBy      string `json:"createdBy"`
@@ -106,7 +113,7 @@ func (m Meta) MarshalJSON() ([]byte, error) {
 // It can contain nested child collections. Access to document data is
 // synchronized to ensure thread safety.
 type Document struct {
-	BaseDocument
+	baseDocument
 
 	mtx  sync.RWMutex // Mutex to protect the document's own data fields.
 	path string       // The path of a document begins with the "/" after the database
@@ -114,14 +121,14 @@ type Document struct {
 	meta Meta
 }
 
-// NewDocument creates a new Document with the specified path, JSON data,
+// newDocument creates a new Document with the specified path, JSON data,
 // creator name, and index factory. The factory parameter enables dependency
 // injection of the index implementation.
 //
 // Returns a pointer to the constructed Document.
-func NewDocument(path string, doc []byte, creator string, factory IndexFactory) *Document {
+func newDocument(path string, doc []byte, creator string, factory indexFactory) *Document {
 	res := &Document{
-		BaseDocument: newBaseDocument(factory),
+		baseDocument: newBaseDocument(factory),
 
 		path: path,
 		doc:  doc,
@@ -136,10 +143,10 @@ func NewDocument(path string, doc []byte, creator string, factory IndexFactory) 
 	return res
 }
 
-// UpdateContent replaces the current document bytes and updates its metadata.
+// updateContent replaces the current document bytes and updates its metadata.
 //
 // Returns true if the document previously contained content.
-func (d *Document) UpdateContent(newDoc []byte, user string) (replaced bool) {
+func (d *Document) updateContent(newDoc []byte, user string) (replaced bool) {
 	d.mtx.Lock()
 	defer d.mtx.Unlock()
 	replaced = len(d.doc) != 0
@@ -149,39 +156,21 @@ func (d *Document) UpdateContent(newDoc []byte, user string) (replaced bool) {
 	return replaced
 }
 
-// TODO: We can remove this, as it is unused.
-func (d *Document) CreateChildCollection(name string) *Collection {
-	var newC *Collection
-	// We use Upsert, which atomically handles the create/update logic.
-	_, err := d.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
-		// Create a new collection. This will overwrite an existing one with the same name.
-		newC = newCollection(d.path+"/"+name, d.factory)
-		return newC, nil
-	})
-	// Our callback doesn't return — the below code will never run
-	if err != nil {
-		slog.Error("CreateChildCollection", "error", err)
-		return nil
-	}
-	return newC
-}
-
-// GetPath returns the document’s hierarchical path as a string.
-func (d *Document) GetPath() string {
+// getPath returns the document’s hierarchical path as a string.
+func (d *Document) getPath() string {
 	return d.path
 }
 
-// MarshalJSON serializes the document into JSON format, including path, data, and
+// marshalJSON serializes the document into JSON format, including path, data, and
 // metadata.
 //
-// Returns the serialized bytes or an error if marshalling fails.
-//
-// TODO: Does this do anything? Seems to not be used in favor of json.Marshal
-func (d *Document) MarshalJSON() ([]byte, error) {
+// Returns a list of bytes representing the JSON encoded document, or a non-nil
+// error if sterlization fails at any stage.
+func (d *Document) marshalJSON() ([]byte, error) {
 	d.mtx.RLock()
 	defer d.mtx.RUnlock()
 
-	metaBytes, err := d.meta.MarshalJSON()
+	metaBytes, err := d.meta.marshalJSON()
 	if err != nil {
 		return nil, err
 	}

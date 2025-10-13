@@ -1,7 +1,7 @@
 // Package auth implements user authentication for the OwlDB server.
 //
 // It defines an AuthService that provides login, logout, and token validation
-// endpoints. Tokens are stored and managed through an injected TokenStore.
+// endpoints. Tokens are stored and managed through an injected tokenStore.
 package auth
 
 import (
@@ -18,14 +18,14 @@ type LoginRequest struct {
 }
 
 // AuthService handles authentication and token management logic.
-// It depends on a TokenStore (injected)
+// It depends on a tokenStore (injected)
 type AuthService struct {
-	store TokenStore
+	store tokenStore
 }
 
 // NewAuthService constructs and returns an AuthService
-// using the provided TokenStore.
-func NewAuthService(store TokenStore) *AuthService {
+// using the provided tokenStore.
+func NewAuthService(store tokenStore) *AuthService {
 	return &AuthService{store: store}
 }
 
@@ -122,7 +122,7 @@ func (s *AuthService) Logout(w http.ResponseWriter, r *http.Request) {
 //	(username, true) if the token exists and has not expired.
 //	("", false) if the token is invalid or expired.
 //
-// Expired tokens are automatically removed from the TokenStore.
+// Expired tokens are automatically removed from the tokenStore.
 func (s *AuthService) ValidateToken(token string) (string, bool) {
 	t, ok, err := s.store.Get(token)
 	if err != nil || !ok {

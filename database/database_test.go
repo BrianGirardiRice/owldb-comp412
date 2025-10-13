@@ -51,7 +51,7 @@ func TestRootDocument(t *testing.T) {
 			t.Fatal("CreateDatabaseCollection() returned nil")
 		}
 
-		gotDb, exists := root.GetChildCollectionByName(dbName)
+		gotDb, exists := root.getChildCollectionByName(dbName)
 		if !exists {
 			t.Fatal("expected to find the created database collection")
 		}
@@ -65,7 +65,7 @@ func TestRootDocument(t *testing.T) {
 			t.Fatal("expected to delete the database collection")
 		}
 
-		_, exists := root.GetChildCollectionByName(dbName)
+		_, exists := root.getChildCollectionByName(dbName)
 		if exists {
 			t.Error("database should not exist after deletion")
 		}
@@ -98,8 +98,8 @@ func TestCollection(t *testing.T) {
 		if doc == nil {
 			t.Fatal("UpsertDocument returned a nil document")
 		}
-		if doc.GetPath() != "/doc1" {
-			t.Errorf("incorrect document path, got %s", doc.GetPath())
+		if doc.getPath() != "/doc1" {
+			t.Errorf("incorrect document path, got %s", doc.getPath())
 		}
 	})
 
@@ -160,7 +160,7 @@ func TestDocument(t *testing.T) {
 	// Create the index factory
 	indexFactory := &SimpleMapIndexFactory{}
 
-	doc := NewDocument("/doc1", []byte(`{"initial":"data"}`), "creator", indexFactory)
+	doc := newDocument("/doc1", []byte(`{"initial":"data"}`), "creator", indexFactory)
 	if doc.meta.createdBy != "creator" || doc.meta.lastModifiedBy != "creator" {
 		t.Fatal("incorrect initial metadata")
 	}
@@ -168,7 +168,7 @@ func TestDocument(t *testing.T) {
 	t.Run("Update Content", func(t *testing.T) {
 		time.Sleep(2 * time.Millisecond) // Ensure timestamp changes
 		newContent := []byte(`{"updated":"data"}`)
-		replaced := doc.UpdateContent(newContent, "updater")
+		replaced := doc.updateContent(newContent, "updater")
 		if !replaced {
 			t.Error("replaced should be true when updating content")
 		}
@@ -185,14 +185,14 @@ func TestDocument(t *testing.T) {
 
 	t.Run("Nested Collections", func(t *testing.T) {
 		subCollectionName := "sub"
-		subC := doc.CreateChildCollection(subCollectionName)
-		if subC == nil {
-			t.Fatal("CreateChildCollection returned nil")
+		subC, err := doc.insertCollectionIfNotExists(subCollectionName)
+		if err != nil {
+			t.Fatal("insertCollectionIfNotExists failed")
 		}
 		if subC.getPath() != "/doc1/sub" {
 			t.Errorf("incorrect sub-collection path: %s", subC.getPath())
 		}
-		gotSubC, exists := doc.GetChildCollectionByName(subCollectionName)
+		gotSubC, exists := doc.getChildCollectionByName(subCollectionName)
 		if !exists {
 			t.Fatal("failed to get child collection by name")
 		}
@@ -225,14 +225,14 @@ func TestDocument(t *testing.T) {
 		if !deleted {
 			t.Fatal("expected to delete sub-collection")
 		}
-		_, exists := doc.GetChildCollectionByName("sub")
+		_, exists := doc.getChildCollectionByName("sub")
 		if exists {
 			t.Error("sub-collection should not exist after deletion")
 		}
 	})
 
-	t.Run("MarshalJSON", func(t *testing.T) {
-		jsonBytes, err := doc.MarshalJSON()
+	t.Run("marshalJSON", func(t *testing.T) {
+		jsonBytes, err := doc.marshalJSON()
 		if err != nil {
 			t.Fatalf("failed to marshal document to JSON: %v", err)
 		}
