@@ -1,6 +1,7 @@
 // Package http_server implements HTTP handlers that interact with the document
-// database. It definds endpoints that call helper functions from database to create,
-// retrieve, upload, modify, and delete databases, collections, and documents.
+// database. It defines endpoints that call helper functions from the database
+// package to create, retrieve, upload, modify, and delete databases,
+// collections, and documents.
 package http_server
 
 import (
@@ -66,39 +67,39 @@ func New(h *Handler) http.Handler {
 
 		// Passes the username into all of them, even though not required for some of them
 		switch r.Method {
-			case http.MethodGet:
-				h.Get(w, r, username)
-			case http.MethodPost:
-				h.Post(w, r, username)
-			case http.MethodPut:
-				slog.Info("Reached the put")
-				h.Put(w, r, username)
-			case http.MethodPatch:
-				h.Patch(w, r, username)
-			case http.MethodDelete:
-				h.Delete(w, r, username)
-			default:
-				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			}
+		case http.MethodGet:
+			h.Get(w, r, username)
+		case http.MethodPost:
+			h.Post(w, r, username)
+		case http.MethodPut:
+			slog.Info("Reached the put")
+			h.Put(w, r, username)
+		case http.MethodPatch:
+			h.Patch(w, r, username)
+		case http.MethodDelete:
+			h.Delete(w, r, username)
+		default:
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		}
 	})
 
 	// Handles the /auth routes
 	mux.HandleFunc("/auth", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
-			// No middleware required for this route
-			case http.MethodPost:
-				slog.Info("Logging in user")
-				h.auth.Login(w, r)
-			case http.MethodDelete:
-				username, ok := authMiddleware(w, r, h.auth)
-				if !ok {
-					return
-				}
-				slog.Info("Logout authorized", "user", username)
-				h.auth.Logout(w, r)
-			default:
-				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		// No middleware required for this route
+		case http.MethodPost:
+			slog.Info("Logging in user")
+			h.auth.Login(w, r)
+		case http.MethodDelete:
+			username, ok := authMiddleware(w, r, h.auth)
+			if !ok {
+				return
 			}
+			slog.Info("Logout authorized", "user", username)
+			h.auth.Logout(w, r)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
 	})
 
 	return optionsMiddleware(mux)

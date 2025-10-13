@@ -1,10 +1,14 @@
+// TODO: We want to rename this file? since it refers to more than documents
+
 // Package http_server implements HTTP handlers that interact with the document
-// database. It definds endpoints that call helper functions from database to create,
-// retrieve, upload, modify, and delete databases, collections, and documents.
+// database. It defines endpoints that call helper functions from the database
+// package to create, retrieve, upload, modify, and delete databases,
+// collections, and documents.
 package http_server
 
 import (
 	"net/http"
+
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -19,8 +23,8 @@ type Handler struct {
 	auth   IAuth
 }
 
-// Package http_server implements an IDatabase interface that must implement the basic CRUD
-// operations.
+// IDatabase defines the basic CRUD interface that a database implementation
+// must satisfy for the HTTP handlers to interact with it.
 type IDatabase interface {
 	Get(w http.ResponseWriter, r *http.Request, username string)
 	Post(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema)
@@ -29,34 +33,71 @@ type IDatabase interface {
 	Delete(w http.ResponseWriter, r *http.Request, username string)
 }
 
-// NewHandler creates a new Handler bound to the provided root document, schema,
-// and authentication manager. This should be called once per HTTP server
-// instance.
+// NewHandler creates a new Handler bound to the provided IDatabase, schema,
+// and authentication manager. This should be called once per HTTP server instance.
 func NewHandler(db IDatabase, schema *jsonschema.Schema, auth IAuth) *Handler {
 	return &Handler{db: db, schema: schema, auth: auth}
 }
 
-// TODO
+// Get handles GET requests for a specific path
+// "GET /v1/{database}/{path...}".
+
+// Returns 200 (OK) with the requested document or all documents in
+// the requested collection or database.
+//
+// Returns 400 (Bad Request) if the path is malformed, and 404 (Not Found) if
+// the database/document/collection doesn't exist
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request, username string) {
 	h.db.Get(w, r, username)
 }
 
-// TODO
+// Put handles PUT requests to upload a document or collection
+// "PUT /v1/{database}/{path...}".
+//
+// Returns 201 (Created) if a new document/collection is created,
+// 200 (OK) if an existing document is replaced.
+//
+// Returns 400 (Bad Request) if the path is malformed or operation is invalid,
+// 404 (Not Found) if the parent database/collection does not exist,
+// 412 (Precondition Failed) if "mode=nooverwrite" is set and the document exists,
+// and 500 (Internal Server Error) for unexpected errors.
 func (h *Handler) Put(w http.ResponseWriter, r *http.Request, username string) {
 	h.db.Put(w, r, username, h.schema)
 }
 
-// TODO
+// Patch handles PATCH requests to
+//
+// TODO: Update this when Patch is implimented
 func (h *Handler) Patch(w http.ResponseWriter, r *http.Request, username string) {
 	h.db.Patch(w, r, username)
 }
 
-// TODO
+// Post handles POST requests to create a new document with a random name
+// "POST /v1/{database}/{path...}".
+//
+// Returns 201 (Created) with the URI of the newly created document.
+//
+// Returns 400 (Bad Request) if the path is invalid or points to a document,
+// 404 (Not Found) if the parent collection does not exist, and 500 (Internal Server Error)
+// if random name generation or upload fails.
+
+// Post handles POST requests to create a new document with a random name
+// "POST /v1/{database}/{path...}".
+// Returns 201 (Created) with the URI of the newly created document.
+//
+// Returns 400 (Bad Request) if the path is invalid or points to a document,
+// 404 (Not Found) if the parent collection does not exist,
+// and 500 (Internal Server Error) for unexpected errors.
 func (h *Handler) Post(w http.ResponseWriter, r *http.Request, username string) {
 	h.db.Post(w, r, username, h.schema)
 }
 
-// TODO
+// Delete handles DELETE requests to remove a specific document or collection "DELETE /v1/{database}/{path...}".
+// Returns 204 (No Content) if the deletion is successful.
+//
+// Returns 400 (Bad Request) if the path is malformed,
+// 404 (Not Found) if the target document/collection does not exist,
+// and 500 (Internal Server Error) for unexpected errors.
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request, username string) {
 	h.db.Delete(w, r, username)
 }

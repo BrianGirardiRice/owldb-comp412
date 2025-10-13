@@ -1,3 +1,8 @@
+// Package database defines the in-memory data structures and logic for managing
+// hierarchical databases composed of collections and documents.
+//
+// It supports full CRUD operations, path-based traversal, and schema validation
+// integration. The package serves as the core data layer for the HTTP server.
 package database
 
 import (
@@ -22,12 +27,11 @@ type IndexFactory interface {
 	NewCollectionIndex() DBIndex[string, *Collection]
 }
 
-// Get handles GET requests for a specific path "GET /v1/{database}/{path...}".
-// Returns 200 (OK) with the requested document or all documents in
-// the requested collection or database.
+// Get retrieves the document, collection, or database specified by the path.
+// It returns the corresponding JSON data or an error if the path is invalid
+// or the resource does not exist.
 //
-// Returns 400 (Bad Request) if the path is malformed, and 404 (Not Found) if
-// the database/document/collection doesn't exist
+// Called by the HTTP handler layer to serve GET requests
 func (rd *RootDocument) Get(w http.ResponseWriter, r *http.Request, username string) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
@@ -109,15 +113,15 @@ func (rd *RootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 	}
 }
 
-// Post handles POST requests to create a new document with a random name
-// "POST /v1/{database}/{path...}".
-// POST generates a random 32-byte name for the new document. Names are
-// re-randomized until a unique name is generated.
-// Returns 201 (Created) with the URI of the newly created document.
+// Post creates a new document within the specified collection using a random name.
+// It validates the input, generates a random identifier, and stores the new
+// document.
 //
-// Returns 400 (Bad Request) if the path is invalid or points to a document,
-// 404 (Not Found) if the parent collection does not exist, and 500 (Internal Server Error)
-// if random name generation or upload fails.
+// Generates a random 32-byte name for the new document, re-randomizing until a
+// unique name is generated. Returns 201 (Created) with the URI of the newly
+// created document.
+//
+// Called by the HTTP handler layer to serve POST requests
 func (rd *RootDocument) Post(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
@@ -161,7 +165,7 @@ func (rd *RootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 	//Generate random name (32 bytes)
 	var fileName string
 	for {
-		randName, err := GenerateToken(32)
+		randName, err := generateToken(32)
 		if err != nil {
 			slog.Error("Post: error generating document name:")
 			http.Error(w, "Error generating name for document", http.StatusInternalServerError)
@@ -178,36 +182,29 @@ func (rd *RootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 	rd.uploadHandler(w, r, parent, fileName, databaseName, trimmed_path, username, schema)
 }
 
-// Put handles PUT requests to upload a document or collection "PUT /v1/{database}/{path...}".
-// Returns 201 (Created) if a new document/collection is created,
-// 200 (OK) if an existing document is replaced.
+// Put uploads a document or collection at the specified path, creating or replacing it as needed.
+// It validates the JSON payload and schema before committing the data.
 //
-// Returns 400 (Bad Request) if the path is malformed or operation is invalid,
-// 404 (Not Found) if the parent database/collection does not exist,
-// 412 (Precondition Failed) if "mode=nooverwrite" is set and the document exists,
-// and 500 (Internal Server Error) for unexpected errors.
+// Called by the HTTP handler layer to serve PUT requests.
 func (rd *RootDocument) Put(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
 	trimmed := strings.TrimPrefix(r.URL.Path, "/")
 	parts := strings.Split(trimmed, "/")
 
 	if len(parts) == 2 && parts[0] == "v1" {
-		rd.CreateDatabase(w, r, username)
+		rd.createDatabase(w, r, username)
 	} else if len(parts) > 2 && parts[0] == "v1" {
-		rd.PutPath(w, r, username, schema)
+		rd.putPath(w, r, username, schema)
 	} else {
 		slog.Error("Malformed path", "requested_path", strings.Join(parts, "/"))
 		http.Error(w, "Malformed path", http.StatusBadRequest)
 	}
 }
 
-// CreateDatabase handles PUT requests to create a new top-level database
-// "PUT /v1/{database}". Returns 201 (Created) with the URI of the newly
-// created database.
+// createDatabase creates a new top-level database with the given name.
+// It returns an error if a database with that name already exists.
 //
-// Returns 400 (Bad Request) if the database name is missing or if a database
-// with the same name already exists, and 500 (Internal Server Error) for
-// unexpected errors.
-func (rd *RootDocument) CreateDatabase(w http.ResponseWriter, r *http.Request, username string) {
+// Called by the HTTP handler layer to serve PUT requests on the database root.
+func (rd *RootDocument) createDatabase(w http.ResponseWriter, r *http.Request, username string) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 
@@ -239,8 +236,11 @@ func (rd *RootDocument) CreateDatabase(w http.ResponseWriter, r *http.Request, u
 	w.Write(response)
 }
 
-// Uploads a new collection or document to the specified database at the specified path
-func (rd *RootDocument) PutPath(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
+// putPath handles writing a new document or collection at the given database path.
+// It delegates to uploadHandler for the actual creation or replacement logic.
+//
+// Called by the HTTP handler layer to serve PUT requests with a nested path.
+func (rd *RootDocument) putPath(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 
@@ -273,18 +273,11 @@ func (rd *RootDocument) PutPath(w http.ResponseWriter, r *http.Request, username
 	rd.uploadHandler(w, r, parent, fileName, databaseName, trimmed_path, username, schema)
 }
 
-// uploadHandler performs the actual upload of a document or collection.
-// This is an internal helper called by PUT and POST handlers.
-// parent must be either *database.Collection (to upload a document) or *database.Document
-// (to create a nested collection). Writes HTTP responses directly.
+// uploadHandler performs the low-level logic of uploading a document or collection.
+// It validates JSON, applies schema checks, handles overwrite modes, and updates
+// metadata.
 //
-// Returns 201 (Created) for new resources, 200 (OK) if an existing document
-// is replaced,
-//
-// Returns 400 (Bad Request) if the path is malformed or operation is invalid,
-// 404 (Not Found) if the parent database/collection does not exist,
-// 412 (Precondition Failed) if "mode=nooverwrite" is set and the document exists,
-// and 500 (Internal Server Error) for unexpected errors.
+// Called internally by higher-level PUT and POST operations.
 func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, parent interface{}, fileName string, databaseName string, trimmed_path string, username string, schema *jsonschema.Schema) {
 	collection, isCollection := parent.(*Collection)
 	document, isDocument := parent.(*Document)
@@ -359,37 +352,36 @@ func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 	}
 }
 
-// NEED TO IMPLEMENT
+// Patch applies partial modifications to an existing document or collection.
+//
+// TODO: Update this when Patch is implimented
 func (rd *RootDocument) Patch(w http.ResponseWriter, r *http.Request, username string) {
 	w.Write([]byte("RootDocument Patch called for user: " + username))
 }
 
-// Delete handles DELETE requests to remove a specific document or collection "DELETE /v1/{database}/{path...}".
-// Returns 204 (No Content) if the deletion is successful.
+// Delete removes the specified document or collection from the database.
+// It verifies the path, deletes the target, and returns an appropriate status code.
 //
-// Returns 400 (Bad Request) if the path is malformed,
-// 404 (Not Found) if the target document/collection does not exist,
-// and 500 (Internal Server Error) for unexpected errors.
+// Called by the HTTP handler layer to serve DELETE requests.
 func (rd *RootDocument) Delete(w http.ResponseWriter, r *http.Request, username string) {
 	trimmed := strings.TrimPrefix(r.URL.Path, "/")
 	parts := strings.Split(trimmed, "/")
 
 	if len(parts) == 2 && parts[0] == "v1" {
-		rd.DeleteDatabase(w, r, username)
+		rd.deleteDatabase(w, r, username)
 	} else if len(parts) > 2 && parts[0] == "v1" {
-		rd.DeletePath(w, r, username)
+		rd.deletePath(w, r, username)
 	} else {
 		slog.Error("Malformed path", "requested_path", strings.Join(parts, "/"))
 		http.Error(w, "Malformed path", http.StatusBadRequest)
 	}
 }
 
-// DeleteDatabase handles DELETE requests to remove a top-level database "DELETE /v1/{database}".
-// Returns 204 (No Content) if deletion is successful.
+// deleteDatabase removes an entire top-level database and all of its contents.
+// It returns an error if the database does not exist.
 //
-// Returns 400 (Bad Request) if the database does not exist, and 500 (Internal Server Error)
-// for unexpected errors.
-func (rd *RootDocument) DeleteDatabase(w http.ResponseWriter, r *http.Request, username string) {
+// Called by the HTTP handler layer to serve DELETE requests on the database root.
+func (rd *RootDocument) deleteDatabase(w http.ResponseWriter, r *http.Request, username string) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 
@@ -424,7 +416,11 @@ func (rd *RootDocument) DeleteDatabase(w http.ResponseWriter, r *http.Request, u
 	w.Write([]byte(`{"message": "Database deleted successfully."}`))
 }
 
-func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, username string) {
+// deletePath deletes a document or collection at the specified nested path.
+// It verifies the parent database and path validity before removing the target.
+//
+// Called internally by Delete to handle nested deletions.
+func (rd *RootDocument) deletePath(w http.ResponseWriter, r *http.Request, username string) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	path := r.URL.Path
 	trimmed_path := strings.Trim(path, "/")
@@ -502,7 +498,8 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 // encoded in URL-safe base64 form. Used here for assigning document names.
 //
 // Returns the token string and an error if generation fails. If n <= 0, defaults to 32 bytes.
-func GenerateToken(n int) (string, error) {
+// TODO: Find a way to now write this code twice.
+func generateToken(n int) (string, error) {
 	if n <= 0 {
 		n = 32
 	}

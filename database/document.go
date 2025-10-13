@@ -1,5 +1,8 @@
-// Package database provides utilities for managing and traversing hierarchical
-// document and collection structures in memory.
+// Package database defines the in-memory data structures and logic for managing
+// hierarchical databases composed of collections and documents.
+//
+// It supports full CRUD operations, path-based traversal, and schema validation
+// integration. The package serves as the core data layer for the HTTP server.
 package database
 
 import (
@@ -18,6 +21,8 @@ type BaseDocument struct {
 }
 
 // newBaseDocument creates a new BaseDocument with an initialized child index.
+//
+// Returns the constructed BaseDocument.
 func newBaseDocument(factory IndexFactory) BaseDocument {
 	return BaseDocument{
 		index:   factory.NewCollectionIndex(),
@@ -25,8 +30,8 @@ func newBaseDocument(factory IndexFactory) BaseDocument {
 	}
 }
 
-// GetChildCollectionByName returns the child Collection with the specified name.
-// The second return value indicates whether the collection exists.
+// GetChildCollectionByName returns the child Collection with the specified name,
+// along with a boolean indicating whether the collection exists.
 func (d *BaseDocument) GetChildCollectionByName(name string) (c *Collection, exists bool) {
 	return d.index.Find(name)
 }
@@ -42,8 +47,9 @@ func NewRootDocument(factory IndexFactory) *RootDocument {
 	return &RootDocument{BaseDocument: newBaseDocument(factory)}
 }
 
-// CreateDatabaseCollection creates an empty child Collection with the specified name
-// as a top-level database on the root. It overwrites any existing collection with the same name.
+// CreateDatabaseCollection creates or replaces a top-level Collection under the
+// root. This operation is atomic and overwrites any existing database with the
+// same name.
 func (rd *RootDocument) CreateDatabaseCollection(name string) *Collection {
 	var newC *Collection
 	// We use Upsert, which atomically handles the create/update logic.
@@ -61,8 +67,8 @@ func (rd *RootDocument) CreateDatabaseCollection(name string) *Collection {
 	return newC
 }
 
-// DeleteDatabaseCollection removes the child Collection with the given name
-// from the root. It returns true if the collection was deleted.
+// DeleteDatabaseCollection removes a top-level Collection (database) by name.
+// Returns true if a collection was successfully deleted.
 func (rd *RootDocument) DeleteDatabaseCollection(name string) (deleted bool) {
 	// The Remove method's callback is nil since no pre-remove checks are needed.
 	// We only care about the 'removed' boolean that it returns.
@@ -70,7 +76,8 @@ func (rd *RootDocument) DeleteDatabaseCollection(name string) (deleted bool) {
 	return deleted
 }
 
-// Meta stores metadata about a Document, such as creation and modification details.
+// Meta stores metadata for a Document, such as creation and modification details.
+// It is automatically maintained by the Document whenever its contents are updated.
 type Meta struct {
 	createdBy      string
 	createdAt      int64
@@ -96,7 +103,8 @@ func (m Meta) MarshalJSON() ([]byte, error) {
 }
 
 // Document represents a single stored JSON document and its metadata.
-// It can contain nested child collections.
+// It can contain nested child collections. Access to document data is
+// synchronized to ensure thread safety.
 type Document struct {
 	BaseDocument
 
@@ -106,8 +114,11 @@ type Document struct {
 	meta Meta
 }
 
-// NewDocument creates a new Document with the specified path, JSON data, creator name, and index factory.
-// The factory parameter enables dependency injection of the index implementation.
+// NewDocument creates a new Document with the specified path, JSON data,
+// creator name, and index factory. The factory parameter enables dependency
+// injection of the index implementation.
+//
+// Returns a pointer to the constructed Document.
 func NewDocument(path string, doc []byte, creator string, factory IndexFactory) *Document {
 	res := &Document{
 		BaseDocument: newBaseDocument(factory),
@@ -126,6 +137,7 @@ func NewDocument(path string, doc []byte, creator string, factory IndexFactory) 
 }
 
 // UpdateContent replaces the current document bytes and updates its metadata.
+//
 // Returns true if the document previously contained content.
 func (d *Document) UpdateContent(newDoc []byte, user string) (replaced bool) {
 	d.mtx.Lock()
@@ -137,8 +149,7 @@ func (d *Document) UpdateContent(newDoc []byte, user string) (replaced bool) {
 	return replaced
 }
 
-// CreateChildCollection creates and returns a new child Collection under the document.
-// It overwrites any existing collection with the same name.
+// TODO: We can remove this, as it is unused.
 func (d *Document) CreateChildCollection(name string) *Collection {
 	var newC *Collection
 	// We use Upsert, which atomically handles the create/update logic.
@@ -155,12 +166,16 @@ func (d *Document) CreateChildCollection(name string) *Collection {
 	return newC
 }
 
-// GetPath returns the document's path.
+// GetPath returns the document’s hierarchical path as a string.
 func (d *Document) GetPath() string {
 	return d.path
 }
 
-// MarshalJSON serializes the document into JSON format, including path, data, and metadata.
+// MarshalJSON serializes the document into JSON format, including path, data, and
+// metadata.
+//
+// Returns the serialized bytes or an error if marshalling fails.
+
 func (d *Document) MarshalJSON() ([]byte, error) {
 	d.mtx.RLock()
 	defer d.mtx.RUnlock()
@@ -187,7 +202,11 @@ func (d *Document) MarshalJSON() ([]byte, error) {
 }
 
 // InsertCollectionIfNotExists inserts a new child Collection if one with the
-// given name does not already exist. Returns an error if it does.
+// given name does not already exist.
+//
+// Returns a pointer to the new Collection and nil on success.
+// Returns a non-nil error if a collection with that name already exists or if
+// an internal index error occurs.
 func (d *Document) InsertCollectionIfNotExists(name string) (c *Collection, err error) {
 	var collection *Collection
 	_, upsertErr := d.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
@@ -210,7 +229,8 @@ func (d *Document) InsertCollectionIfNotExists(name string) (c *Collection, err 
 
 // DeleteCollection removes a child Collection by name.
 //
-// Returns true if a collection was deleted.
+// Returns true if the collection was deleted, and false otherwise.
+// If the underlying index operation fails, a non-nil error is returned.
 func (d *Document) DeleteCollection(name string) (deleted bool, err error) {
 	// Remove the collection by name. No pre-remove checks are needed.
 	// The Remove method returns the removed value, a boolean indicating if it was removed, and an error.

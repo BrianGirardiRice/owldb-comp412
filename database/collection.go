@@ -1,5 +1,8 @@
-// Package database provides utilities for managing and traversing hierarchical
-// document and collection structures in memory.
+// Package database defines the in-memory data structures and logic for managing
+// hierarchical databases composed of collections and documents.
+//
+// It supports full CRUD operations, path-based traversal, and schema validation
+// integration. The package serves as the core data layer for the HTTP server.
 package database
 
 import (
@@ -26,8 +29,9 @@ type Collection struct {
 }
 
 // newCollection creates a new Collection with the specified path and factory.
-// This function is internal — Collections should be created through
-// Documents or the RootDocument rather than directly.
+//
+// This function is internal — Collections should be created through Documents or
+// the RootDocument rather than directly.
 func newCollection(path string, factory IndexFactory) *Collection {
 	return &Collection{
 		path:    path,
@@ -67,10 +71,11 @@ func (c *Collection) GetPath() string {
 	return c.path
 }
 
-// UpsertDocument inserts or updates a Document in the Collection.
-// If a Document with the given name already exists, it is updated and
-// its metadata modified to reflect the given user. Returns the resulting
-// Document and a flag indicating whether it was replaced.
+// UpsertDocument inserts or updates a Document in the Collection. If a Document
+// with the given name already exists, it is updated and its metadata modified to
+// reflect the given user.
+//
+// Returns the resulting Document and a flag indicating whether it was replaced.
 func (c *Collection) UpsertDocument(name string, doc []byte, user string) (d *Document, replaced bool) {
 	// use Upsert on the index so the whole callback runs while the index is locked.
 	_, err := c.index.Upsert(name, func(key string, currValue *Document, exists bool) (*Document, error) {
@@ -97,6 +102,7 @@ func (c *Collection) UpsertDocument(name string, doc []byte, user string) (d *Do
 }
 
 // DeleteDocument removes a Document from the Collection by name.
+//
 // It returns true if a document was deleted, and nil error for API consistency.
 func (c *Collection) DeleteDocument(name string) (deleted bool, err error) {
 	_, removed, err := c.index.Remove(name, func(key string, currValue *Document) error {
