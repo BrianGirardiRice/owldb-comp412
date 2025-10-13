@@ -192,7 +192,6 @@ func BroadcastUpdate(docPath string, doc *Document) {
 func BroadcastDelete(docPath string) {
     slog.Info("Broadcasting delete event", "docPath", docPath)
     
-    // Per spec: delete data must be a quoted JSON string
     dataBytes, err := json.Marshal(docPath)
     if err != nil {
         slog.Error("BroadcastDelete: failed to marshal path", "path", docPath, "error", err)
