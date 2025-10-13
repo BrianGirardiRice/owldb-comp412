@@ -41,9 +41,9 @@ func newCollection(path string, factory IndexFactory) *Collection {
 	}
 }
 
-// ListAllInCollection returns all Documents contained in the Collection.
+// listAllInCollection returns all Documents contained in the Collection.
 // The returned slice is a snapshot — concurrent modifications may not be reflected.
-func (c *Collection) ListAllInCollection() (d []*Document, err error) {
+func (c *Collection) listAllInCollection() (d []*Document, err error) {
 	// Query full range: here we pass zero-values for start/end to indicate "all".
 	ctx := context.Background()
 	seq, err := c.index.Query(ctx, "", "")
@@ -59,24 +59,24 @@ func (c *Collection) ListAllInCollection() (d []*Document, err error) {
 	return docs, nil
 }
 
-// GetChildByName retrieves a Document by name from the Collection.
+// getChildByName retrieves a Document by name from the Collection.
 // The second return value indicates whether the document exists.
-func (c *Collection) GetChildByName(name string) (*Document, bool) {
+func (c *Collection) getChildByName(name string) (*Document, bool) {
 	doc, ok := c.index.Find(name)
 	return doc, ok
 }
 
-// GetPath returns the Collection's path.
-func (c *Collection) GetPath() string {
+// getPath returns the Collection's path.
+func (c *Collection) getPath() string {
 	return c.path
 }
 
-// UpsertDocument inserts or updates a Document in the Collection. If a Document
+// upsertDocument inserts or updates a Document in the Collection. If a Document
 // with the given name already exists, it is updated and its metadata modified to
 // reflect the given user.
 //
 // Returns the resulting Document and a flag indicating whether it was replaced.
-func (c *Collection) UpsertDocument(name string, doc []byte, user string) (d *Document, replaced bool) {
+func (c *Collection) upsertDocument(name string, doc []byte, user string) (d *Document, replaced bool) {
 	// use Upsert on the index so the whole callback runs while the index is locked.
 	_, err := c.index.Upsert(name, func(key string, currValue *Document, exists bool) (*Document, error) {
 		if exists {
@@ -101,10 +101,10 @@ func (c *Collection) UpsertDocument(name string, doc []byte, user string) (d *Do
 	return d, replaced
 }
 
-// DeleteDocument removes a Document from the Collection by name.
+// deleteDocument removes a Document from the Collection by name.
 //
 // It returns true if a document was deleted, and nil error for API consistency.
-func (c *Collection) DeleteDocument(name string) (deleted bool, err error) {
+func (c *Collection) deleteDocument(name string) (deleted bool, err error) {
 	_, removed, err := c.index.Remove(name, func(key string, currValue *Document) error {
 		// no pre-remove checks in default behavior
 		return nil

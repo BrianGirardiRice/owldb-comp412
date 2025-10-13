@@ -53,7 +53,7 @@ func (rd *RootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 		return
 	}
 
-	file, err := TraversePath(db, parts[2:])
+	file, err := traversePath(db, parts[2:])
 	if err != nil {
 		slog.Error("TraversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
@@ -68,7 +68,7 @@ func (rd *RootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 		// json.RawMessage is basically []byte but doesn't get double encoded
 		// TODO: Let's make this of type JSONValue instead ?
 		allDocsJson := make([]json.RawMessage, 0)
-		docs, err := collection.ListAllInCollection()
+		docs, err := collection.listAllInCollection()
 		if err != nil {
 			slog.Error("Get: error listing all docs in collection", "error", err)
 			http.Error(w, `"internal server error"`, http.StatusInternalServerError)
@@ -149,7 +149,7 @@ func (rd *RootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 	} else {
 		pathPartsToParent = parts[2:]
 	}
-	parent, err := TraversePath(db, pathPartsToParent)
+	parent, err := traversePath(db, pathPartsToParent)
 	if err != nil {
 		slog.Error("TraversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
@@ -171,7 +171,7 @@ func (rd *RootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 			http.Error(w, "Error generating name for document", http.StatusInternalServerError)
 			return
 		}
-		_, exists := parentCollection.GetChildByName(fileName)
+		_, exists := parentCollection.getChildByName(fileName)
 		if !exists {
 			fileName = randName
 			break
@@ -225,7 +225,7 @@ func (rd *RootDocument) createDatabase(w http.ResponseWriter, r *http.Request, u
 		return
 	}
 
-	rd.CreateDatabaseCollection(databaseName)
+	rd.createDatabaseCollection(databaseName)
 
 	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName})
 	if err != nil {
@@ -264,7 +264,7 @@ func (rd *RootDocument) putPath(w http.ResponseWriter, r *http.Request, username
 	}
 
 	pathPartsToParent := parts[2 : path_len-1]
-	parent, err := TraversePath(db, pathPartsToParent)
+	parent, err := traversePath(db, pathPartsToParent)
 	if err != nil {
 		slog.Error("TraversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
@@ -286,7 +286,7 @@ func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 		mode := r.URL.Query().Get("mode")
 		// Check if document already exists with given name
 		if mode == "nooverwrite" {
-			_, exists := collection.GetChildByName(fileName)
+			_, exists := collection.getChildByName(fileName)
 			if exists {
 				slog.Error("Error uploading document: No overwrite allowed", "requested_path", trimmed_path, "document_name", fileName)
 				http.Error(w, "Document already exists at this path; overwrite not permitted.", http.StatusPreconditionFailed)
@@ -316,7 +316,7 @@ func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			return
 		}
 
-		document, replaced := collection.UpsertDocument(fileName, bytes, username)
+		document, replaced := collection.upsertDocument(fileName, bytes, username)
 		response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + document.GetPath()})
 		if replaced {
 			w.WriteHeader(http.StatusOK)
@@ -332,13 +332,13 @@ func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 	} else if isDocument {
 		// Parent is a Document. Uploading collection.
 
-		collection, err1 := document.InsertCollectionIfNotExists(fileName)
+		collection, err1 := document.insertCollectionIfNotExists(fileName)
 		if err1 != nil {
 			slog.Error("Error uploading collection: already exists", "requested_path", trimmed_path, "collection_name", fileName)
 			http.Error(w, "Collection already exists at this path.", http.StatusBadRequest)
 			return
 		}
-		response, err2 := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + collection.GetPath()})
+		response, err2 := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + collection.getPath()})
 		w.WriteHeader(http.StatusCreated)
 		w.Write(response)
 		if err2 != nil {
@@ -402,7 +402,7 @@ func (rd *RootDocument) deleteDatabase(w http.ResponseWriter, r *http.Request, u
 		return
 	}
 
-	rd.DeleteDatabaseCollection(databaseName)
+	rd.deleteDatabaseCollection(databaseName)
 
 	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName})
 	if err != nil {
@@ -439,7 +439,7 @@ func (rd *RootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 	}
 
 	parentPathParts := parts[2 : len(parts)-1]
-	parent, err := TraversePath(db, parentPathParts)
+	parent, err := traversePath(db, parentPathParts)
 	if err != nil {
 		parentPath := strings.Join(parentPathParts, "/")
 		slog.Error("TraversePath failed", "requested_path", parentPath, "error", err)
@@ -452,7 +452,7 @@ func (rd *RootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 	document, isDocument := parent.(*Document)
 	if isCollection {
 		// Parent is a Collection. Deleting Documeunt
-		deleted, err := collection.DeleteDocument(childName)
+		deleted, err := collection.deleteDocument(childName)
 		if err != nil {
 			slog.Error("DeleteDocument: internal error", "error", err, "document", childName)
 			http.Error(w, "Internal error: "+err.Error(), http.StatusInternalServerError)
@@ -465,7 +465,7 @@ func (rd *RootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 		}
 	} else if isDocument {
 		//Parent is a Document. Deleting Collection
-		deleted, err := document.DeleteCollection(childName)
+		deleted, err := document.deleteCollection(childName)
 		if err != nil {
 			slog.Error("DeleteCollection: internal error", "error", err, "collection", childName)
 			http.Error(w, "Internal error: "+err.Error(), http.StatusInternalServerError)

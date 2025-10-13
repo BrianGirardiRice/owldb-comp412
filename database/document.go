@@ -47,10 +47,10 @@ func NewRootDocument(factory IndexFactory) *RootDocument {
 	return &RootDocument{BaseDocument: newBaseDocument(factory)}
 }
 
-// CreateDatabaseCollection creates or replaces a top-level Collection under the
+// createDatabaseCollection creates or replaces a top-level Collection under the
 // root. This operation is atomic and overwrites any existing database with the
 // same name.
-func (rd *RootDocument) CreateDatabaseCollection(name string) *Collection {
+func (rd *RootDocument) createDatabaseCollection(name string) *Collection {
 	var newC *Collection
 	// We use Upsert, which atomically handles the create/update logic.
 	_, err := rd.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
@@ -67,9 +67,9 @@ func (rd *RootDocument) CreateDatabaseCollection(name string) *Collection {
 	return newC
 }
 
-// DeleteDatabaseCollection removes a top-level Collection (database) by name.
+// deleteDatabaseCollection removes a top-level Collection (database) by name.
 // Returns true if a collection was successfully deleted.
-func (rd *RootDocument) DeleteDatabaseCollection(name string) (deleted bool) {
+func (rd *RootDocument) deleteDatabaseCollection(name string) (deleted bool) {
 	// The Remove method's callback is nil since no pre-remove checks are needed.
 	// We only care about the 'removed' boolean that it returns.
 	_, deleted, _ = rd.index.Remove(name, nil)
@@ -175,7 +175,8 @@ func (d *Document) GetPath() string {
 // metadata.
 //
 // Returns the serialized bytes or an error if marshalling fails.
-
+//
+// TODO: Does this do anything? Seems to not be used in favor of json.Marshal
 func (d *Document) MarshalJSON() ([]byte, error) {
 	d.mtx.RLock()
 	defer d.mtx.RUnlock()
@@ -201,13 +202,13 @@ func (d *Document) MarshalJSON() ([]byte, error) {
 	return json.Marshal(ed)
 }
 
-// InsertCollectionIfNotExists inserts a new child Collection if one with the
+// insertCollectionIfNotExists inserts a new child Collection if one with the
 // given name does not already exist.
 //
 // Returns a pointer to the new Collection and nil on success.
 // Returns a non-nil error if a collection with that name already exists or if
 // an internal index error occurs.
-func (d *Document) InsertCollectionIfNotExists(name string) (c *Collection, err error) {
+func (d *Document) insertCollectionIfNotExists(name string) (c *Collection, err error) {
 	var collection *Collection
 	_, upsertErr := d.index.Upsert(name, func(key string, currValue *Collection, exists bool) (*Collection, error) {
 		// If the collection already exists, return an error as per the function's contract.
@@ -227,11 +228,11 @@ func (d *Document) InsertCollectionIfNotExists(name string) (c *Collection, err 
 	return collection, nil
 }
 
-// DeleteCollection removes a child Collection by name.
+// deleteCollection removes a child Collection by name.
 //
 // Returns true if the collection was deleted, and false otherwise.
 // If the underlying index operation fails, a non-nil error is returned.
-func (d *Document) DeleteCollection(name string) (deleted bool, err error) {
+func (d *Document) deleteCollection(name string) (deleted bool, err error) {
 	// Remove the collection by name. No pre-remove checks are needed.
 	// The Remove method returns the removed value, a boolean indicating if it was removed, and an error.
 	_, deleted, err = d.index.Remove(name, nil)

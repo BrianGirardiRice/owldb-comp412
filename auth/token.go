@@ -96,11 +96,11 @@ func (s *TokenStorage) Delete(token string) (bool, error) {
 	return true, nil
 }
 
-// GenerateToken creates a cryptographically secure, URL-safe base64 token.
+// generateToken creates a cryptographically secure, URL-safe base64 token.
 //
 // The generated token length depends on the provided byte count `n` (default 32).
 // Returns the encoded token string or an error if randomness could not be generated.
-func GenerateToken(n int) (string, error) {
+func generateToken(n int) (string, error) {
 	if n <= 0 {
 		n = 32
 	}

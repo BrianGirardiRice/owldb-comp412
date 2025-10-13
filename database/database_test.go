@@ -46,7 +46,7 @@ func TestRootDocument(t *testing.T) {
 	dbName := "testDB"
 
 	t.Run("Create and Get Database", func(t *testing.T) {
-		db := root.CreateDatabaseCollection(dbName)
+		db := root.createDatabaseCollection(dbName)
 		if db == nil {
 			t.Fatal("CreateDatabaseCollection() returned nil")
 		}
@@ -61,7 +61,7 @@ func TestRootDocument(t *testing.T) {
 	})
 
 	t.Run("Delete Database", func(t *testing.T) {
-		if deleted := root.DeleteDatabaseCollection(dbName); !deleted {
+		if deleted := root.deleteDatabaseCollection(dbName); !deleted {
 			t.Fatal("expected to delete the database collection")
 		}
 
@@ -72,7 +72,7 @@ func TestRootDocument(t *testing.T) {
 	})
 
 	t.Run("Delete non-existent Database", func(t *testing.T) {
-		if deleted := root.DeleteDatabaseCollection("nonExistentDB"); deleted {
+		if deleted := root.deleteDatabaseCollection("nonExistentDB"); deleted {
 			t.Error("should not report deletion for a non-existent database")
 		}
 	})
@@ -85,13 +85,13 @@ func TestCollection(t *testing.T) {
 
 	// Create our root document which will hold all databases
 	root := NewRootDocument(indexFactory)
-	db := root.CreateDatabaseCollection("testDB")
+	db := root.createDatabaseCollection("testDB")
 	docName := "doc1"
 	user := "testUser"
 	docContent := mustMarshal(map[string]string{"hello": "world"})
 
 	t.Run("Upsert new Document", func(t *testing.T) {
-		doc, replaced := db.UpsertDocument(docName, docContent, user)
+		doc, replaced := db.upsertDocument(docName, docContent, user)
 		if replaced {
 			t.Error("replaced should be false for a new document")
 		}
@@ -104,7 +104,7 @@ func TestCollection(t *testing.T) {
 	})
 
 	t.Run("Get Document", func(t *testing.T) {
-		gotDoc, exists := db.GetChildByName(docName)
+		gotDoc, exists := db.getChildByName(docName)
 		if !exists {
 			t.Fatal("expected to find document by name")
 		}
@@ -115,7 +115,7 @@ func TestCollection(t *testing.T) {
 
 	t.Run("Upsert existing Document", func(t *testing.T) {
 		newContent := mustMarshal(map[string]string{"foo": "bar"})
-		doc, replaced := db.UpsertDocument(docName, newContent, "updater")
+		doc, replaced := db.upsertDocument(docName, newContent, "updater")
 		if !replaced {
 			t.Error("replaced should be true for an existing document")
 		}
@@ -128,10 +128,10 @@ func TestCollection(t *testing.T) {
 	})
 
 	t.Run("List All Documents", func(t *testing.T) {
-		db.UpsertDocument("doc2", []byte(`{}`), user)
-		db.UpsertDocument("doc3", []byte(`{}`), user)
+		db.upsertDocument("doc2", []byte(`{}`), user)
+		db.upsertDocument("doc3", []byte(`{}`), user)
 
-		docs, err := db.ListAllInCollection()
+		docs, err := db.listAllInCollection()
 		if err != nil {
 			t.Fatalf("ListAllInCollection failed: %v", err)
 		}
@@ -141,14 +141,14 @@ func TestCollection(t *testing.T) {
 	})
 
 	t.Run("Delete Document", func(t *testing.T) {
-		deleted, err := db.DeleteDocument(docName)
+		deleted, err := db.deleteDocument(docName)
 		if err != nil {
 			t.Fatalf("DeleteDocument failed: %v", err)
 		}
 		if !deleted {
 			t.Error("expected to delete the document")
 		}
-		_, exists := db.GetChildByName(docName)
+		_, exists := db.getChildByName(docName)
 		if exists {
 			t.Error("document should not exist after deletion")
 		}
@@ -189,8 +189,8 @@ func TestDocument(t *testing.T) {
 		if subC == nil {
 			t.Fatal("CreateChildCollection returned nil")
 		}
-		if subC.GetPath() != "/doc1/sub" {
-			t.Errorf("incorrect sub-collection path: %s", subC.GetPath())
+		if subC.getPath() != "/doc1/sub" {
+			t.Errorf("incorrect sub-collection path: %s", subC.getPath())
 		}
 		gotSubC, exists := doc.GetChildCollectionByName(subCollectionName)
 		if !exists {
@@ -202,7 +202,7 @@ func TestDocument(t *testing.T) {
 	})
 
 	t.Run("Insert Collection If Not Exists", func(t *testing.T) {
-		coll, err := doc.InsertCollectionIfNotExists("newColl")
+		coll, err := doc.insertCollectionIfNotExists("newColl")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -211,14 +211,14 @@ func TestDocument(t *testing.T) {
 		}
 
 		// Try to insert again
-		_, err = doc.InsertCollectionIfNotExists("newColl")
+		_, err = doc.insertCollectionIfNotExists("newColl")
 		if err == nil {
 			t.Fatal("expected an error when inserting an existing collection")
 		}
 	})
 
 	t.Run("Delete Nested Collection", func(t *testing.T) {
-		deleted, err := doc.DeleteCollection("sub")
+		deleted, err := doc.deleteCollection("sub")
 		if err != nil {
 			t.Fatalf("unexpected error on delete: %v", err)
 		}

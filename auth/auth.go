@@ -52,7 +52,7 @@ func (s *AuthService) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	//Generate secure random token (32 bytes)
-	token, err := GenerateToken(32)
+	token, err := generateToken(32)
 	if err != nil {
 		slog.Error("Login: error generating token:")
 		http.Error(w, "Error generating token", http.StatusInternalServerError)

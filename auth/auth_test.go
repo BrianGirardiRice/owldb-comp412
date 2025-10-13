@@ -62,11 +62,11 @@ func Test_TokenStorage_ExpiredCleanup(t *testing.T) {
 }
 
 func Test_GenerateToken_LengthAndUniqueness(t *testing.T) {
-	token1, err := GenerateToken(32)
+	token1, err := generateToken(32)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	token2, _ := GenerateToken(32)
+	token2, _ := generateToken(32)
 	if token1 == token2 {
 		t.Errorf("expected different tokens, got identical")
 	}
@@ -141,7 +141,7 @@ func Test_AuthService_Logout_Success(t *testing.T) {
 	service := NewAuthService(store)
 
 	// Prepare token
-	token, _ := GenerateToken(32)
+	token, _ := generateToken(32)
 	store.Save(token, "test_user", time.Now().Add(time.Hour))
 
 	req := httptest.NewRequest(http.MethodDelete, "/auth", nil)
@@ -194,7 +194,7 @@ func Test_AuthService_ValidateToken(t *testing.T) {
 	service := NewAuthService(store)
 
 	// Valid token
-	token, _ := GenerateToken(32)
+	token, _ := generateToken(32)
 	user := "test_user"
 	expiry := time.Now().Add(time.Hour)
 	store.Save(token, user, expiry)
