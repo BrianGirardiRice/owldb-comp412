@@ -22,6 +22,7 @@ type IndexFactory interface {
 	NewCollectionIndex() DBIndex[string, *Collection]
 }
 
+
 // Get handles GET requests for a specific path "GET /v1/{database}/{path...}".
 // Returns 200 (OK) with the requested document or all documents in
 // the requested collection or database.
@@ -51,6 +52,15 @@ func (rd *RootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 	if err != nil {
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
+	}
+
+	mode := r.URL.Query().Get("mode")
+	if mode == "subscribe" {
+		subscriptionPath := "/" + strings.Join(parts[1:], "/")
+		SubscribeHandler(w, r, file, subscriptionPath)
+
+		// DO I CONTINUE WITH THE NORMAL GET STUFF?
+		return 
 	}
 
 	collection, isCollection := file.(*Collection)
@@ -320,6 +330,11 @@ func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			http.Error(w, "Internal error.", http.StatusInternalServerError)
 		}
 
+		fullDocPath := "/" + databaseName + document.GetPath()
+		slog.Info("Broadcasting document update", "path", fullDocPath)
+		BroadcastUpdate(fullDocPath, document)
+
+
 	} else if isDocument {
 		// Parent is a Document. Uploading collection.
 
@@ -335,6 +350,11 @@ func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 		if err2 != nil {
 			http.Error(w, "Internal error.", http.StatusInternalServerError)
 		}
+
+		fullDocPath := "/" + databaseName + document.GetPath()
+		slog.Info("Broadcasting document update", "path", fullDocPath)
+		BroadcastUpdate(fullDocPath, document)
+
 	} else {
 		http.Error(w, "Error: path does not lead to a valid document or collection.", http.StatusBadRequest)
 		return
@@ -443,6 +463,10 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 			http.Error(w, "Document not found: "+childName, http.StatusNotFound)
 			return
 		}
+
+		fullCollPath := "/" + databaseName + "/" + strings.Join(parts[2:], "/")
+		slog.Info("Broadcasting collection delete", "path", fullCollPath)
+		BroadcastCollectionDelete(fullCollPath)
 	} else if isDocument {
 		//Parent is a Document. Deleting Collection
 		deleted, err := document.DeleteCollection(childName)
@@ -456,6 +480,10 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 			http.Error(w, "Collection not found: "+childName, http.StatusNotFound)
 			return
 		}
+
+		fullDocPath := "/" + databaseName + "/" + strings.Join(parts[2:], "/")
+		slog.Info("Broadcasting document delete", "path", fullDocPath)
+		BroadcastDelete(fullDocPath)
 	} else {
 		http.Error(w, "Error: path does not lead to a valid document or collection.", http.StatusBadRequest)
 		return
