@@ -44,19 +44,12 @@ func NewTokenStorage() *TokenStorage {
 	s := &TokenStorage{tokens: make(map[string]Token)}
 	// start a janitor to cleanup expired tokens every 30 min
 	go func() {
-		ticker := time.NewTicker(30 * time.Minute)
-		defer ticker.Stop()
-		for range ticker.C {
-			now := time.Now().UTC()
-			s.mtx.Lock()
-			for k, v := range s.tokens {
-				if now.After(v.Expiry) {
-					delete(s.tokens, k)
-				}
-			}
-			s.mtx.Unlock()
-		}
-	}()
+        ticker := time.NewTicker(30 * time.Minute)
+        defer ticker.Stop()
+        for range ticker.C {
+            s.CleanupExpired(time.Now().UTC())
+        }
+    }()
 	return s
 }
 
@@ -109,4 +102,14 @@ func GenerateToken(n int) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+func (s *TokenStorage) CleanupExpired(now time.Time) {
+    s.mtx.Lock()
+    defer s.mtx.Unlock()
+    for k, v := range s.tokens {
+        if now.After(v.Expiry) {
+            delete(s.tokens, k)
+        }
+    }
 }
