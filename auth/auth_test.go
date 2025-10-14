@@ -250,8 +250,8 @@ func Test_TokenStorage_ManualJanitorCleanup(t *testing.T) {
     store.Save("expired_token", "user", expired)
     store.Save("valid_token", "user", valid)
 
-    // Manually invoke janitor logic if exposed or wait for goroutine
-    store.CleanupExpired(time.Now())
+    // Manually invoke GC logic if exposed or wait for goroutine
+    store.GC(time.Now())
 
     _, okExpired, _ := store.Get("expired_token")
     _, okValid, _ := store.Get("valid_token")

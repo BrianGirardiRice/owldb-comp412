@@ -47,7 +47,7 @@ func NewTokenStorage() *TokenStorage {
         ticker := time.NewTicker(30 * time.Minute)
         defer ticker.Stop()
         for range ticker.C {
-            s.CleanupExpired(time.Now().UTC())
+            s.GC(time.Now().UTC())
         }
     }()
 	return s
@@ -104,7 +104,7 @@ func GenerateToken(n int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-func (s *TokenStorage) CleanupExpired(now time.Time) {
+func (s *TokenStorage) GC(now time.Time) {
     s.mtx.Lock()
     defer s.mtx.Unlock()
     for k, v := range s.tokens {
