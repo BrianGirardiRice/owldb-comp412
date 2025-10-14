@@ -60,7 +60,7 @@ func removeSubscriber(subMap map[string][]chan sseEvent, path string, ch chan ss
 }
 
 // SubscribeHandler handles client subscriptions over SSE.
-// Sends initial connection establishment, then all events until disconnect.
+// Sends initial state, then all events until disconnect.
 func SubscribeHandler(w http.ResponseWriter, r *http.Request, resource interface{}, subscriptionPath string) {
     slog.Info("SSE subscription request received", "path", subscriptionPath)
     
@@ -76,16 +76,9 @@ func SubscribeHandler(w http.ResponseWriter, r *http.Request, resource interface
     w.Header().Set("Connection", "keep-alive")
     w.Header().Set("Access-Control-Allow-Origin", "*")
 
-    // Send start of connection
-    fmt.Fprintf(w, ": Established Connection\n\n")
-    flusher.Flush()
-    slog.Debug("SSE connection established", "path", subscriptionPath)
-
-    eventCh := make(chan sseEvent, 10)
-
-    // Determine resource type once at the beginning
-    _, isDocument := resource.(*Document)
-    _, isCollection := resource.(*Collection)
+    // Determine resource type and capture actual objects
+    doc, isDocument := resource.(*Document)
+    coll, isCollection := resource.(*Collection)
     
     if !isDocument && !isCollection {
         slog.Error("Invalid resource type for subscription", "path", subscriptionPath, "type", fmt.Sprintf("%T", resource))
@@ -98,6 +91,48 @@ func SubscribeHandler(w http.ResponseWriter, r *http.Request, resource interface
         resourceType = "document"
     }
     slog.Info("Subscription type determined", "path", subscriptionPath, "type", resourceType)
+
+    // Send initial state before starting subscription
+    var initialData string
+    if isDocument {
+        docJSON, err := doc.MarshalJSON()
+        if err != nil {
+            slog.Error("Failed to marshal initial document", "path", subscriptionPath, "error", err)
+            http.Error(w, "Failed to marshal document", http.StatusInternalServerError)
+            return
+        }
+        initialData = string(docJSON)
+    } else if isCollection {
+        allDocsJson := make([]json.RawMessage, 0)
+        docs, err := coll.ListAllInCollection()
+        if err != nil {
+            slog.Error("Failed to list initial collection", "path", subscriptionPath, "error", err)
+            http.Error(w, "Failed to list collection", http.StatusInternalServerError)
+            return
+        }
+        for _, d := range docs {
+            marshalled, err := d.MarshalJSON()
+            if err != nil {
+                slog.Error("Failed to marshal document in collection", "path", subscriptionPath, "error", err)
+                continue
+            }
+            allDocsJson = append(allDocsJson, marshalled)
+        }
+        encoded, err := json.Marshal(allDocsJson)
+        if err != nil {
+            slog.Error("Failed to marshal collection", "path", subscriptionPath, "error", err)
+            http.Error(w, "Failed to marshal collection", http.StatusInternalServerError)
+            return
+        }
+        initialData = string(encoded)
+    }
+
+    // Send initial state
+    fmt.Fprintf(w, "event: update\ndata: %s\nid: %s\n\n", initialData, nextEventID())
+    flusher.Flush()
+    slog.Info("Sent update state", "path", subscriptionPath, "type", resourceType)
+
+    eventCh := make(chan sseEvent, 10)
 
     // Add to the appropriate subscription list
     if isDocument {
@@ -147,7 +182,7 @@ func SubscribeHandler(w http.ResponseWriter, r *http.Request, resource interface
     }
 }
 
-// BroadcastUpdate sends update event to subscribers of a document and its containing collection
+// BroadcastUpdate sends an "update" event to all subscribers of a document and its containing collection.
 func BroadcastUpdate(docPath string, doc *Document) {
     if doc == nil {
         slog.Error("BroadcastUpdate called with nil document", "path", docPath)
@@ -156,37 +191,55 @@ func BroadcastUpdate(docPath string, doc *Document) {
 
     slog.Info("Broadcasting update event", "docPath", docPath)
 
-    // Marshal the document to get its full JSON representation
+    // Marshal the document itself
     docJSON, err := doc.MarshalJSON()
     if err != nil {
         slog.Error("BroadcastUpdate: failed to marshal document", "path", docPath, "error", err)
         return
     }
 
+    // Build JSON payload with "path", "doc", and "meta"
+    updatePayload := map[string]interface{}{
+        "path": docPath,
+        "doc":  json.RawMessage(docJSON),
+        "meta": map[string]interface{}{
+            "timestamp": time.Now().Unix(), // or other useful metadata
+        },
+    }
+
+    payloadBytes, err := json.Marshal(updatePayload)
+    if err != nil {
+        slog.Error("BroadcastUpdate: failed to marshal update payload", "path", docPath, "error", err)
+        return
+    }
+
+    // Construct the SSE event
     ev := sseEvent{
         eventType: "update",
-        data:      string(docJSON),
+        data:      string(payloadBytes),
         id:        nextEventID(),
     }
 
     subscribersMtx.Lock()
-    defer subscribersMtx.Unlock()
 
     // Send to document subscribers
     docSubCount := len(docSubscribers[docPath])
     sendToSubscribers(docSubscribers[docPath], ev)
     slog.Debug("Sent to document subscribers", "docPath", docPath, "count", docSubCount)
-    
-    // Send to collection subscribers (parent collection)
+
+    // Send to parent collection subscribers
     collectionPath := getParentPath(docPath)
     if collectionPath != "" {
         collSubCount := len(collectionSubscribers[collectionPath])
         sendToSubscribers(collectionSubscribers[collectionPath], ev)
         slog.Debug("Sent to collection subscribers", "collectionPath", collectionPath, "count", collSubCount)
     }
-    
+
+    subscribersMtx.Unlock()
+
     slog.Info("BroadcastUpdate completed", "docPath", docPath, "collectionPath", collectionPath, "eventID", ev.id)
 }
+
 
 // BroadcastDelete sends delete event for a document
 func BroadcastDelete(docPath string) {
@@ -205,7 +258,6 @@ func BroadcastDelete(docPath string) {
     }
 
     subscribersMtx.Lock()
-    defer subscribersMtx.Unlock()
 
     // Send to document subscribers
     docSubCount := len(docSubscribers[docPath])
@@ -219,6 +271,8 @@ func BroadcastDelete(docPath string) {
         sendToSubscribers(collectionSubscribers[collectionPath], ev)
         slog.Debug("Sent to collection subscribers", "collectionPath", collectionPath, "count", collSubCount)
     }
+    
+    subscribersMtx.Unlock()
     
     slog.Info("BroadcastDelete completed", "docPath", docPath, "collectionPath", collectionPath, "eventID", ev.id)
 }
@@ -240,12 +294,13 @@ func BroadcastCollectionDelete(collectionPath string) {
     }
 
     subscribersMtx.Lock()
-    defer subscribersMtx.Unlock()
 
     // Send to collection subscribers
     subCount := len(collectionSubscribers[collectionPath])
     sendToSubscribers(collectionSubscribers[collectionPath], ev)
     slog.Debug("Sent to collection subscribers", "collectionPath", collectionPath, "count", subCount)
+    
+    subscribersMtx.Unlock()
     
     slog.Info("BroadcastCollectionDelete completed", "collectionPath", collectionPath, "eventID", ev.id)
 }

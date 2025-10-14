@@ -57,9 +57,13 @@ func (rd *RootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 	mode := r.URL.Query().Get("mode")
 	if mode == "subscribe" {
 		subscriptionPath := "/" + strings.Join(parts[1:], "/")
-		SubscribeHandler(w, r, file, subscriptionPath)
+		
+		slog.Info("Setting up subscription", 
+			"subscription_path", subscriptionPath,
+			"url_path", path,
+			"parts", parts)
 
-		// DO I CONTINUE WITH THE NORMAL GET STUFF?
+		SubscribeHandler(w, r, file, subscriptionPath)
 		return 
 	}
 
@@ -438,6 +442,9 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 	path := r.URL.Path
 	trimmed_path := strings.Trim(path, "/")
 	parts := strings.Split(trimmed_path, "/")
+	
+	slog.Info("DeletePath called", "url_path", path, "trimmed", trimmed_path, "parts", parts)
+	
 	if len(parts) < 3 {
 		http.Error(w, "No document path specified in URL.", http.StatusBadRequest)
 		return
@@ -461,8 +468,43 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 	childName := parts[len(parts)-1]
 	collection, isCollection := parent.(*Collection)
 	document, isDocument := parent.(*Document)
+	
 	if isCollection {
-		// Parent is a Collection. Deleting Documeunt
+		// Parent is a Collection. Deleting Document
+		
+		// Check if document exists before trying to delete
+		_, exists := collection.GetChildByName(childName)
+		if !exists {
+			slog.Warn("DeleteDocument: document not found", "document", childName)
+			http.Error(w, "Document not found: "+childName, http.StatusNotFound)
+			return
+		}
+		
+		// Construct the full path for broadcast
+		// The subscription path should match what was used in SubscribeHandler
+		fullDocPath := "/" + strings.Join(parts[1:], "/")
+		
+		slog.Info("Broadcasting document delete", 
+			"full_path", fullDocPath, 
+			"database", databaseName, 
+			"parts", parts,
+			"childName", childName)
+		
+		// Check if there are any subscribers before broadcasting
+		subscribersMtx.Lock()
+		subCount := len(docSubscribers[fullDocPath])
+		collectionPath := getParentPath(fullDocPath)
+		collSubCount := len(collectionSubscribers[collectionPath])
+		slog.Info("Subscriber counts before delete", 
+			"docPath", fullDocPath,
+			"docSubs", subCount,
+			"collectionPath", collectionPath,
+			"collectionSubs", collSubCount)
+		subscribersMtx.Unlock()
+		
+		// Broadcast before deleting
+		BroadcastDelete(fullDocPath)
+		
 		deleted, err := collection.DeleteDocument(childName)
 		if err != nil {
 			slog.Error("DeleteDocument: internal error", "error", err, "document", childName)
@@ -470,16 +512,41 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 			return
 		}
 		if !deleted {
-			slog.Warn("DeleteDocument: document not found", "document", childName)
+			slog.Warn("DeleteDocument: document not found after check", "document", childName)
 			http.Error(w, "Document not found: "+childName, http.StatusNotFound)
 			return
 		}
-
-		fullCollPath := "/" + databaseName + "/" + strings.Join(parts[2:], "/")
-		slog.Info("Broadcasting collection delete", "path", fullCollPath)
-		BroadcastCollectionDelete(fullCollPath)
+		
 	} else if isDocument {
-		//Parent is a Document. Deleting Collection
+		// Parent is a Document. Deleting Collection
+		
+		// Check if collection exists before trying to delete
+		_, exists := document.GetChildCollectionByName(childName)
+		if !exists {
+			slog.Warn("DeleteCollection: collection not found", "collection", childName)
+			http.Error(w, "Collection not found: "+childName, http.StatusNotFound)
+			return
+		}
+		
+		// Construct the full path for broadcast
+		fullCollPath := "/" + strings.Join(parts[1:], "/")
+		
+		slog.Info("Broadcasting collection delete", 
+			"full_path", fullCollPath,
+			"database", databaseName,
+			"parts", parts,
+			"childName", childName)
+		
+		// Check if there are any subscribers before broadcasting
+		subscribersMtx.Lock()
+		subCount := len(collectionSubscribers[fullCollPath])
+		slog.Info("Subscriber counts before delete",
+			"collectionPath", fullCollPath,
+			"collectionSubs", subCount)
+		subscribersMtx.Unlock()
+		
+		// Broadcast before deleting
+		BroadcastCollectionDelete(fullCollPath)
 		deleted, err := document.DeleteCollection(childName)
 		if err != nil {
 			slog.Error("DeleteCollection: internal error", "error", err, "collection", childName)
@@ -487,14 +554,11 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 			return
 		}
 		if !deleted {
-			slog.Warn("DeleteCollection: collection not found", "collection", childName)
+			slog.Warn("DeleteCollection: collection not found after check", "collection", childName)
 			http.Error(w, "Collection not found: "+childName, http.StatusNotFound)
 			return
 		}
-
-		fullDocPath := "/" + databaseName + "/" + strings.Join(parts[2:], "/")
-		slog.Info("Broadcasting document delete", "path", fullDocPath)
-		BroadcastDelete(fullDocPath)
+		
 	} else {
 		http.Error(w, "Error: path does not lead to a valid document or collection.", http.StatusBadRequest)
 		return
@@ -510,7 +574,7 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 	slog.Info("Delete: success")
 	w.WriteHeader(http.StatusNoContent)
 	w.Write(response)
-}
+}	
 
 // generateToken creates a cryptographically secure random string of n bytes,
 // encoded in URL-safe base64 form. Used here for assigning document names.
