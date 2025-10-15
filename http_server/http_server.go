@@ -1,6 +1,7 @@
 // Package http_server implements HTTP handlers that interact with the document
-// database. It definds endpoints that call helper functions from database to create,
-// retrieve, upload, modify, and delete databases, collections, and documents.
+// database. It defines endpoints that call helper functions from the database
+// package to create, retrieve, upload, modify, and delete databases,
+// collections, and documents.
 package http_server
 
 import (

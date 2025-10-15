@@ -1,3 +1,8 @@
+// Package database defines the in-memory data structures and logic for managing
+// hierarchical databases composed of collections and documents.
+//
+// It supports full CRUD operations, path-based traversal, and schema validation
+// integration. The package serves as the core data layer for the HTTP server.
 package database
 
 import (
@@ -14,22 +19,20 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// IndexFactory creates new index instances for the database package.
+// indexFactory creates new index instances for the database package.
 // This enables dependency injection - the concrete index implementation
 // is provided by the caller, main, rather than hardcoded here.
-type IndexFactory interface {
+type indexFactory interface {
 	NewDocumentIndex() DBIndex[string, *Document]
 	NewCollectionIndex() DBIndex[string, *Collection]
 }
 
-
-// Get handles GET requests for a specific path "GET /v1/{database}/{path...}".
-// Returns 200 (OK) with the requested document or all documents in
-// the requested collection or database.
+// Get retrieves the document, collection, or database specified by the path.
+// It returns the corresponding JSON data or an error if the path is invalid
+// or the resource does not exist.
 //
-// Returns 400 (Bad Request) if the path is malformed, and 404 (Not Found) if
-// the database/document/collection doesn't exist
-func (rd *RootDocument) Get(w http.ResponseWriter, r *http.Request, username string) {
+// Called by the HTTP handler layer to serve GET requests
+func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username string) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 
@@ -43,16 +46,16 @@ func (rd *RootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 	}
 
 	databaseName := parts[1]
-	db, ok := rd.GetChildCollectionByName(databaseName)
+	db, ok := rd.getChildCollectionByName(databaseName)
 	if !ok {
 		slog.Error("Database does not exist", "requested_path", strings.Join(parts[:2], "/"))
 		http.Error(w, "Database not found: "+databaseName, http.StatusNotFound)
 		return
 	}
 
-	file, err := TraversePath(db, parts[2:])
+	file, err := traversePath(db, parts[2:])
 	if err != nil {
-		slog.Error("TraversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
+		slog.Error("traversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
 	}
@@ -60,14 +63,14 @@ func (rd *RootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 	mode := r.URL.Query().Get("mode")
 	if mode == "subscribe" {
 		subscriptionPath := "/" + strings.Join(parts[1:], "/")
-		
-		slog.Info("Setting up subscription", 
+
+		slog.Info("Setting up subscription",
 			"subscription_path", subscriptionPath,
 			"url_path", path,
 			"parts", parts)
 
 		SubscribeHandler(w, r, file, subscriptionPath)
-		return 
+		return
 	}
 
 	collection, isCollection := file.(*Collection)
@@ -78,7 +81,7 @@ func (rd *RootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 		// json.RawMessage is basically []byte but doesn't get double encoded
 		// TODO: Let's make this of type JSONValue instead ?
 		allDocsJson := make([]json.RawMessage, 0)
-		docs, err := collection.ListAllInCollection()
+		docs, err := collection.listAllInCollection()
 		if err != nil {
 			slog.Error("Get: error listing all docs in collection", "error", err)
 			http.Error(w, `"internal server error"`, http.StatusInternalServerError)
@@ -123,16 +126,16 @@ func (rd *RootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 	}
 }
 
-// Post handles POST requests to create a new document with a random name
-// "POST /v1/{database}/{path...}".
-// POST generates a random 32-byte name for the new document. Names are
-// re-randomized until a unique name is generated.
-// Returns 201 (Created) with the URI of the newly created document.
+// Post creates a new document within the specified collection using a random name.
+// It validates the input, generates a random identifier, and stores the new
+// document.
 //
-// Returns 400 (Bad Request) if the path is invalid or points to a document,
-// 404 (Not Found) if the parent collection does not exist, and 500 (Internal Server Error)
-// if random name generation or upload fails.
-func (rd *RootDocument) Post(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
+// Generates a random 32-byte name for the new document, re-randomizing until a
+// unique name is generated. Returns 201 (Created) with the URI of the newly
+// created document.
+//
+// Called by the HTTP handler layer to serve POST requests
+func (rd *rootDocument) Post(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 
@@ -146,7 +149,7 @@ func (rd *RootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 		return
 	}
 	databaseName := parts[1]
-	db, ok := rd.GetChildCollectionByName(databaseName)
+	db, ok := rd.getChildCollectionByName(databaseName)
 	if !ok {
 		slog.Error("Containing collection/document does not exist", "requested_path", strings.Join(parts, "/"))
 		http.Error(w, "containing collection/document does not exist", http.StatusNotFound)
@@ -159,9 +162,9 @@ func (rd *RootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 	} else {
 		pathPartsToParent = parts[2:]
 	}
-	parent, err := TraversePath(db, pathPartsToParent)
+	parent, err := traversePath(db, pathPartsToParent)
 	if err != nil {
-		slog.Error("TraversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
+		slog.Error("traversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
 	}
@@ -175,13 +178,13 @@ func (rd *RootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 	//Generate random name (32 bytes)
 	var fileName string
 	for {
-		randName, err := GenerateToken(32)
+		randName, err := generateToken(32)
 		if err != nil {
 			slog.Error("Post: error generating document name:")
 			http.Error(w, "Error generating name for document", http.StatusInternalServerError)
 			return
 		}
-		_, exists := parentCollection.GetChildByName(randName)
+		_, exists := parentCollection.getChildByName(randName)
 		if !exists {
 			fileName = randName
 			break
@@ -192,36 +195,29 @@ func (rd *RootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 	rd.uploadHandler(w, r, parent, fileName, databaseName, trimmed_path, username, schema)
 }
 
-// Put handles PUT requests to upload a document or collection "PUT /v1/{database}/{path...}".
-// Returns 201 (Created) if a new document/collection is created,
-// 200 (OK) if an existing document is replaced.
+// Put uploads a document or collection at the specified path, creating or replacing it as needed.
+// It validates the JSON payload and schema before committing the data.
 //
-// Returns 400 (Bad Request) if the path is malformed or operation is invalid,
-// 404 (Not Found) if the parent database/collection does not exist,
-// 412 (Precondition Failed) if "mode=nooverwrite" is set and the document exists,
-// and 500 (Internal Server Error) for unexpected errors.
-func (rd *RootDocument) Put(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
+// Called by the HTTP handler layer to serve PUT requests.
+func (rd *rootDocument) Put(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
 	trimmed := strings.TrimPrefix(r.URL.Path, "/")
 	parts := strings.Split(trimmed, "/")
 
 	if len(parts) == 2 && parts[0] == "v1" {
-		rd.CreateDatabase(w, r, username)
+		rd.createDatabase(w, r, username)
 	} else if len(parts) > 2 && parts[0] == "v1" {
-		rd.PutPath(w, r, username, schema)
+		rd.putPath(w, r, username, schema)
 	} else {
 		slog.Error("Malformed path", "requested_path", strings.Join(parts, "/"))
 		http.Error(w, "Malformed path", http.StatusBadRequest)
 	}
 }
 
-// CreateDatabase handles PUT requests to create a new top-level database
-// "PUT /v1/{database}". Returns 201 (Created) with the URI of the newly
-// created database.
+// createDatabase creates a new top-level database with the given name.
+// It returns an error if a database with that name already exists.
 //
-// Returns 400 (Bad Request) if the database name is missing or if a database
-// with the same name already exists, and 500 (Internal Server Error) for
-// unexpected errors.
-func (rd *RootDocument) CreateDatabase(w http.ResponseWriter, r *http.Request, username string) {
+// Called by the HTTP handler layer to serve PUT requests on the database root.
+func (rd *rootDocument) createDatabase(w http.ResponseWriter, r *http.Request, username string) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 
@@ -236,13 +232,13 @@ func (rd *RootDocument) CreateDatabase(w http.ResponseWriter, r *http.Request, u
 	databaseName := parts[1]
 
 	//If database already exists, throw error
-	if _, exists := rd.GetChildCollectionByName(databaseName); exists {
+	if _, exists := rd.getChildCollectionByName(databaseName); exists {
 		slog.Error("CreateDatabase failed: Database already exists", "requested_path", strings.Join(parts[:2], "/"))
 		http.Error(w, "unable to create database "+databaseName+": exists", http.StatusBadRequest)
 		return
 	}
 
-	rd.CreateDatabaseCollection(databaseName)
+	rd.createDatabaseCollection(databaseName)
 
 	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName})
 	if err != nil {
@@ -253,8 +249,11 @@ func (rd *RootDocument) CreateDatabase(w http.ResponseWriter, r *http.Request, u
 	w.Write(response)
 }
 
-// Uploads a new collection or document to the specified database at the specified path
-func (rd *RootDocument) PutPath(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
+// putPath handles writing a new document or collection at the given database path.
+// It delegates to uploadHandler for the actual creation or replacement logic.
+//
+// Called by the HTTP handler layer to serve PUT requests with a nested path.
+func (rd *rootDocument) putPath(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 
@@ -270,7 +269,7 @@ func (rd *RootDocument) PutPath(w http.ResponseWriter, r *http.Request, username
 	path_len := len(parts)
 	fileName := parts[path_len-1]
 	databaseName := parts[1]
-	db, ok := rd.GetChildCollectionByName(databaseName)
+	db, ok := rd.getChildCollectionByName(databaseName)
 	if !ok {
 		slog.Error("Containing collection/document does not exist", "requested_path", strings.Join(parts, "/"))
 		http.Error(w, "containing collection/document does not exist", http.StatusNotFound)
@@ -278,28 +277,21 @@ func (rd *RootDocument) PutPath(w http.ResponseWriter, r *http.Request, username
 	}
 
 	pathPartsToParent := parts[2 : path_len-1]
-	parent, err := TraversePath(db, pathPartsToParent)
+	parent, err := traversePath(db, pathPartsToParent)
 	if err != nil {
-		slog.Error("TraversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
+		slog.Error("traversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
 	}
 	rd.uploadHandler(w, r, parent, fileName, databaseName, trimmed_path, username, schema)
 }
 
-// uploadHandler performs the actual upload of a document or collection.
-// This is an internal helper called by PUT and POST handlers.
-// parent must be either *database.Collection (to upload a document) or *database.Document
-// (to create a nested collection). Writes HTTP responses directly.
+// uploadHandler performs the low-level logic of uploading a document or collection.
+// It validates JSON, applies schema checks, handles overwrite modes, and updates
+// metadata.
 //
-// Returns 201 (Created) for new resources, 200 (OK) if an existing document
-// is replaced,
-//
-// Returns 400 (Bad Request) if the path is malformed or operation is invalid,
-// 404 (Not Found) if the parent database/collection does not exist,
-// 412 (Precondition Failed) if "mode=nooverwrite" is set and the document exists,
-// and 500 (Internal Server Error) for unexpected errors.
-func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, parent interface{}, fileName string, databaseName string, trimmed_path string, username string, schema *jsonschema.Schema) {
+// Called internally by higher-level PUT and POST operations.
+func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, parent interface{}, fileName string, databaseName string, trimmed_path string, username string, schema *jsonschema.Schema) {
 	collection, isCollection := parent.(*Collection)
 	document, isDocument := parent.(*Document)
 	if isCollection {
@@ -307,7 +299,7 @@ func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 		mode := r.URL.Query().Get("mode")
 		// Check if document already exists with given name
 		if mode == "nooverwrite" {
-			_, exists := collection.GetChildByName(fileName)
+			_, exists := collection.getChildByName(fileName)
 			if exists {
 				slog.Error("Error uploading document: No overwrite allowed", "requested_path", trimmed_path, "document_name", fileName)
 				http.Error(w, "Document already exists at this path; overwrite not permitted.", http.StatusPreconditionFailed)
@@ -348,8 +340,8 @@ func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 		// 	return
 		// }
 
-		document, replaced := collection.UpsertDocument(fileName, bytes, username)
-		response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + document.GetPath()})
+		document, replaced := collection.upsertDocument(fileName, bytes, username)
+		response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + document.getPath()})
 		if replaced {
 			w.WriteHeader(http.StatusOK)
 		} else {
@@ -361,29 +353,28 @@ func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			http.Error(w, "Internal error.", http.StatusInternalServerError)
 		}
 
-		fullDocPath := "/" + databaseName + document.GetPath()
+		fullDocPath := "/" + databaseName + document.getPath()
 		slog.Info("Broadcasting document update", "path", fullDocPath)
 		BroadcastUpdate(fullDocPath, document)
-
 
 	} else if isDocument {
 		// Parent is a Document. Uploading collection.
 
-		collection, err1 := document.InsertCollectionIfNotExists(fileName)
+		collection, err1 := document.insertCollectionIfNotExists(fileName)
 		if err1 != nil {
 			slog.Error("Error uploading collection: already exists", "requested_path", trimmed_path, "collection_name", fileName)
 			http.Error(w, "Collection already exists at this path.", http.StatusBadRequest)
 			return
 		}
-		response, err2 := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + collection.GetPath()})
+		response, err2 := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + collection.getPath()})
 		w.WriteHeader(http.StatusCreated)
 		w.Write(response)
 		if err2 != nil {
-			slog.Error("JSON marshaling failed", "database", databaseName, "path", document.GetPath(), "error", err2)
+			slog.Error("JSON marshaling failed", "database", databaseName, "path", document.getPath(), "error", err2)
 			http.Error(w, "Internal error.", http.StatusInternalServerError)
 		}
 
-		fullDocPath := "/" + databaseName + document.GetPath()
+		fullDocPath := "/" + databaseName + document.getPath()
 		slog.Info("Broadcasting document update", "path", fullDocPath)
 		BroadcastUpdate(fullDocPath, document)
 
@@ -394,37 +385,36 @@ func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 	}
 }
 
-// NEED TO IMPLEMENT
-func (rd *RootDocument) Patch(w http.ResponseWriter, r *http.Request, username string) {
+// Patch applies partial modifications to an existing document or collection.
+//
+// TODO: Update this when Patch is implimented
+func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username string) {
 	w.Write([]byte("RootDocument Patch called for user: " + username))
 }
 
-// Delete handles DELETE requests to remove a specific document or collection "DELETE /v1/{database}/{path...}".
-// Returns 204 (No Content) if the deletion is successful.
+// Delete removes the specified document or collection from the database.
+// It verifies the path, deletes the target, and returns an appropriate status code.
 //
-// Returns 400 (Bad Request) if the path is malformed,
-// 404 (Not Found) if the target document/collection does not exist,
-// and 500 (Internal Server Error) for unexpected errors.
-func (rd *RootDocument) Delete(w http.ResponseWriter, r *http.Request, username string) {
+// Called by the HTTP handler layer to serve DELETE requests.
+func (rd *rootDocument) Delete(w http.ResponseWriter, r *http.Request, username string) {
 	trimmed := strings.TrimPrefix(r.URL.Path, "/")
 	parts := strings.Split(trimmed, "/")
 
 	if len(parts) == 2 && parts[0] == "v1" {
-		rd.DeleteDatabase(w, r, username)
+		rd.deleteDatabase(w, r, username)
 	} else if len(parts) > 2 && parts[0] == "v1" {
-		rd.DeletePath(w, r, username)
+		rd.deletePath(w, r, username)
 	} else {
 		slog.Error("Malformed path", "requested_path", strings.Join(parts, "/"))
 		http.Error(w, "Malformed path", http.StatusBadRequest)
 	}
 }
 
-// DeleteDatabase handles DELETE requests to remove a top-level database "DELETE /v1/{database}".
-// Returns 204 (No Content) if deletion is successful.
+// deleteDatabase removes an entire top-level database and all of its contents.
+// It returns an error if the database does not exist.
 //
-// Returns 400 (Bad Request) if the database does not exist, and 500 (Internal Server Error)
-// for unexpected errors.
-func (rd *RootDocument) DeleteDatabase(w http.ResponseWriter, r *http.Request, username string) {
+// Called by the HTTP handler layer to serve DELETE requests on the database root.
+func (rd *rootDocument) deleteDatabase(w http.ResponseWriter, r *http.Request, username string) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 
@@ -439,13 +429,13 @@ func (rd *RootDocument) DeleteDatabase(w http.ResponseWriter, r *http.Request, u
 	databaseName := parts[1]
 
 	//If database doesn't exists, throw error
-	if _, exists := rd.GetChildCollectionByName(databaseName); !exists {
+	if _, exists := rd.getChildCollectionByName(databaseName); !exists {
 		slog.Error("Database does not exist", "requested_path", strings.Join(parts[:2], "/"))
 		http.Error(w, "unable to delete database "+databaseName+": does not exist", http.StatusBadRequest)
 		return
 	}
 
-	rd.DeleteDatabaseCollection(databaseName)
+	rd.deleteDatabaseCollection(databaseName)
 
 	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName})
 	if err != nil {
@@ -459,21 +449,25 @@ func (rd *RootDocument) DeleteDatabase(w http.ResponseWriter, r *http.Request, u
 	w.Write([]byte(`{"message": "Database deleted successfully."}`))
 }
 
-func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, username string) {
+// deletePath deletes a document or collection at the specified nested path.
+// It verifies the parent database and path validity before removing the target.
+//
+// Called internally by Delete to handle nested deletions.
+func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, username string) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	path := r.URL.Path
 	trimmed_path := strings.Trim(path, "/")
 	parts := strings.Split(trimmed_path, "/")
-	
+
 	slog.Info("DeletePath called", "url_path", path, "trimmed", trimmed_path, "parts", parts)
-	
+
 	if len(parts) < 3 {
 		slog.Error("Insufficient path length for DELETE", "requested_path", strings.Join(parts, "/"))
 		http.Error(w, "No document path specified in URL.", http.StatusBadRequest)
 		return
 	}
 	databaseName := parts[1]
-	db, ok := rd.GetChildCollectionByName(databaseName)
+	db, ok := rd.getChildCollectionByName(databaseName)
 	if !ok {
 		slog.Error("Containing collection/document does not exist", "requested_path", strings.Join(parts, "/"))
 		http.Error(w, "containing collection/document does not exist", http.StatusNotFound)
@@ -481,10 +475,10 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 	}
 
 	parentPathParts := parts[2 : len(parts)-1]
-	parent, err := TraversePath(db, parentPathParts)
+	parent, err := traversePath(db, parentPathParts)
 	if err != nil {
 		parentPath := strings.Join(parentPathParts, "/")
-		slog.Error("TraversePath failed", "requested_path", parentPath, "error", err)
+		slog.Error("traversePath failed", "requested_path", parentPath, "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
 	}
@@ -492,44 +486,44 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 	childName := parts[len(parts)-1]
 	collection, isCollection := parent.(*Collection)
 	document, isDocument := parent.(*Document)
-	
+
 	if isCollection {
 		// Parent is a Collection. Deleting Document
-		
+
 		// Check if document exists before trying to delete
-		_, exists := collection.GetChildByName(childName)
+		_, exists := collection.getChildByName(childName)
 		if !exists {
 			slog.Warn("DeleteDocument: document not found", "document", childName)
 			http.Error(w, "Document not found: "+childName, http.StatusNotFound)
 			return
 		}
-		
+
 		// Construct the full path for broadcast
 		// The subscription path should match what was used in SubscribeHandler
 		fullDocPath := "/" + strings.Join(parts[1:], "/")
-		
-		slog.Info("Broadcasting document delete", 
-			"full_path", fullDocPath, 
-			"database", databaseName, 
+
+		slog.Info("Broadcasting document delete",
+			"full_path", fullDocPath,
+			"database", databaseName,
 			"parts", parts,
 			"childName", childName)
-		
+
 		// Check if there are any subscribers before broadcasting
 		subscribersMtx.Lock()
 		subCount := len(docSubscribers[fullDocPath])
 		collectionPath := getParentPath(fullDocPath)
 		collSubCount := len(collectionSubscribers[collectionPath])
-		slog.Info("Subscriber counts before delete", 
+		slog.Info("Subscriber counts before delete",
 			"docPath", fullDocPath,
 			"docSubs", subCount,
 			"collectionPath", collectionPath,
 			"collectionSubs", collSubCount)
 		subscribersMtx.Unlock()
-		
+
 		// Broadcast before deleting
 		BroadcastDelete(fullDocPath)
-		
-		deleted, err := collection.DeleteDocument(childName)
+
+		deleted, err := collection.deleteDocument(childName)
 		if err != nil {
 			slog.Error("DeleteDocument: internal error", "error", err, "document", childName)
 			http.Error(w, "Internal error: "+err.Error(), http.StatusInternalServerError)
@@ -540,27 +534,27 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 			http.Error(w, "Document not found: "+childName, http.StatusNotFound)
 			return
 		}
-		
+
 	} else if isDocument {
 		// Parent is a Document. Deleting Collection
-		
+
 		// Check if collection exists before trying to delete
-		_, exists := document.GetChildCollectionByName(childName)
+		_, exists := document.getChildCollectionByName(childName)
 		if !exists {
-			slog.Warn("DeleteCollection: collection not found", "collection", childName)
+			slog.Warn("deleteCollection: collection not found", "collection", childName)
 			http.Error(w, "Collection not found: "+childName, http.StatusNotFound)
 			return
 		}
-		
+
 		// Construct the full path for broadcast
 		fullCollPath := "/" + strings.Join(parts[1:], "/")
-		
-		slog.Info("Broadcasting collection delete", 
+
+		slog.Info("Broadcasting collection delete",
 			"full_path", fullCollPath,
 			"database", databaseName,
 			"parts", parts,
 			"childName", childName)
-		
+
 		// Check if there are any subscribers before broadcasting
 		subscribersMtx.Lock()
 		subCount := len(collectionSubscribers[fullCollPath])
@@ -568,21 +562,21 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 			"collectionPath", fullCollPath,
 			"collectionSubs", subCount)
 		subscribersMtx.Unlock()
-		
+
 		// Broadcast before deleting
 		BroadcastCollectionDelete(fullCollPath)
-		deleted, err := document.DeleteCollection(childName)
+		deleted, err := document.deleteCollection(childName)
 		if err != nil {
-			slog.Error("DeleteCollection: internal error", "error", err, "collection", childName)
+			slog.Error("deleteCollection: internal error", "error", err, "collection", childName)
 			http.Error(w, "Internal error: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		if !deleted {
-			slog.Warn("DeleteCollection: collection not found after check", "collection", childName)
+			slog.Warn("deleteCollection: collection not found after check", "collection", childName)
 			http.Error(w, "Collection not found: "+childName, http.StatusNotFound)
 			return
 		}
-		
+
 	} else {
 		slog.Error("Delete path does not lead to valid document or collection", "requested_path", strings.Join(parts, "/"))
 		http.Error(w, "Error: path does not lead to a valid document or collection.", http.StatusBadRequest)
@@ -599,13 +593,14 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 	slog.Info("Delete: success")
 	w.WriteHeader(http.StatusNoContent)
 	w.Write(response)
-}	
+}
 
 // generateToken creates a cryptographically secure random string of n bytes,
 // encoded in URL-safe base64 form. Used here for assigning document names.
 //
 // Returns the token string and an error if generation fails. If n <= 0, defaults to 32 bytes.
-func GenerateToken(n int) (string, error) {
+// TODO: Find a way to not write this code twice.
+func generateToken(n int) (string, error) {
 	if n <= 0 {
 		n = 32
 	}
