@@ -797,9 +797,9 @@ func TestBroadcastFunctions(t *testing.T) {
 		subscribersMtx.Lock()
 		docSubscribers["/testDB/doc1"] = []subscriptionInfo{{ch: ch, instance: doc}}
 		subscribersMtx.Unlock()
-		
+
 		BroadcastUpdate("/testDB/doc1", doc, coll)
-		
+
 		select {
 		case ev := <-ch:
 			if ev.eventType != "update" {
@@ -846,7 +846,7 @@ func TestBroadcastFunctions(t *testing.T) {
 	})
 
 	t.Run("BroadcastUpdate To Collection Subscriber", func(t *testing.T) {
-		doc := NewDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
+		doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
 		coll := newCollection("/testDB", indexFactory)
 
 		ch := make(chan sseEvent, 10)
@@ -872,7 +872,7 @@ func TestBroadcastFunctions(t *testing.T) {
 	})
 
 	t.Run("BroadcastUpdate To Collection Subscriber Different Instance", func(t *testing.T) {
-		doc := NewDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
+		doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
 		coll1 := newCollection("/testDB", indexFactory)
 		coll2 := newCollection("/testDB", indexFactory) // Different instance
 
@@ -954,9 +954,9 @@ func TestBroadcastFunctions(t *testing.T) {
 		subscribersMtx.Lock()
 		collectionSubscribers["/testDB/coll1"] = []subscriptionInfo{{ch: ch, instance: coll}}
 		subscribersMtx.Unlock()
-		
+
 		BroadcastCollectionDelete("/testDB/coll1", coll)
-		
+
 		select {
 		case ev := <-ch:
 			if ev.eventType != "delete" {
@@ -1036,7 +1036,7 @@ func TestSubscriptionHelpers(t *testing.T) {
 		doc := newDocument("/test/path", []byte(`{}`), "user1", indexFactory)
 
 		addSubscriber(testMap, "/test/path", ch, doc)
-		
+
 		if len(testMap["/test/path"]) != 1 {
 			t.Error("subscriber was not added")
 		}
@@ -1053,7 +1053,7 @@ func TestSubscriptionHelpers(t *testing.T) {
 		testMap := make(map[string][]subscriptionInfo)
 		ch := make(chan sseEvent, 1)
 		testMap["/test/path"] = []subscriptionInfo{{ch: ch, instance: nil}}
-		
+
 		removeSubscriber(testMap, "/test/path", ch)
 
 		if len(testMap["/test/path"]) != 0 {
@@ -1065,7 +1065,7 @@ func TestSubscriptionHelpers(t *testing.T) {
 
 	t.Run("SendToSubscribers", func(t *testing.T) {
 		indexFactory := &SimpleMapIndexFactory{}
-		doc := NewDocument("/test/doc", []byte(`{}`), "user1", indexFactory)
+		doc := newDocument("/test/doc", []byte(`{}`), "user1", indexFactory)
 
 		ch1 := make(chan sseEvent, 1)
 		ch2 := make(chan sseEvent, 1)
@@ -1073,10 +1073,10 @@ func TestSubscriptionHelpers(t *testing.T) {
 			{ch: ch1, instance: doc},
 			{ch: ch2, instance: doc},
 		}
-		
+
 		ev := sseEvent{eventType: "test", data: "data", id: "1"}
 		sendToSubscribers(subs, ev, doc)
-		
+
 		select {
 		case received := <-ch1:
 			if received.eventType != "test" {
@@ -1092,8 +1092,8 @@ func TestSubscriptionHelpers(t *testing.T) {
 
 	t.Run("SendToSubscribers Different Instance", func(t *testing.T) {
 		indexFactory := &SimpleMapIndexFactory{}
-		doc1 := NewDocument("/test/doc", []byte(`{}`), "user1", indexFactory)
-		doc2 := NewDocument("/test/doc", []byte(`{}`), "user2", indexFactory)
+		doc1 := newDocument("/test/doc", []byte(`{}`), "user1", indexFactory)
+		doc2 := newDocument("/test/doc", []byte(`{}`), "user2", indexFactory)
 
 		ch := make(chan sseEvent, 1)
 		subs := []subscriptionInfo{{ch: ch, instance: doc1}}
@@ -1113,11 +1113,11 @@ func TestSubscriptionHelpers(t *testing.T) {
 
 	t.Run("SendToSubscribers Full Channel", func(t *testing.T) {
 		indexFactory := &SimpleMapIndexFactory{}
-		doc := NewDocument("/test/doc", []byte(`{}`), "user1", indexFactory)
+		doc := newDocument("/test/doc", []byte(`{}`), "user1", indexFactory)
 
 		ch := make(chan sseEvent) // No buffer
 		subs := []subscriptionInfo{{ch: ch, instance: doc}}
-		
+
 		ev := sseEvent{eventType: "test", data: "data", id: "1"}
 
 		done := make(chan bool)
