@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/jsondata"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -448,74 +449,12 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 		return
 	}
 
-	// Get the current document content
-	document.mtx.RLock()
-	currentDocBytes := document.doc
-	document.mtx.RUnlock()
-
-	// Unmarshal into JSONValue
-	var currentDoc jsondata.JSONValue
-	if err := json.Unmarshal(currentDocBytes, &currentDoc); err != nil {
-		slog.Error("Error unmarshaling current document", "error", err)
-		response := map[string]interface{}{
-			"uri":         "/v1/" + databaseName + document.getPath(),
-			"patchFailed": true,
-			"message":     "Internal error: could not parse current document.",
-		}
-		responseBytes, _ := json.Marshal(response)
-		w.WriteHeader(http.StatusOK)
-		w.Write(responseBytes)
+	// Lock, read old document, apply patch, validate, and unlock using this helper function
+	failed := patchDocument(w, document, databaseName, operations, schema, username)
+	if failed {
+		// No need to write error code, it's all done in the helper function
 		return
 	}
-
-	// Apply the patch operations atomically
-	patchedDoc, err := applyPatchOperations(currentDoc, operations)
-	if err != nil {
-		slog.Info("Patch failed", "error", err, "path", document.getPath())
-		response := map[string]interface{}{
-			"uri":         "/v1/" + databaseName + document.getPath(),
-			"patchFailed": true,
-			"message":     err.Error(),
-		}
-		responseBytes, _ := json.Marshal(response)
-		w.WriteHeader(http.StatusOK)
-		w.Write(responseBytes)
-		return
-	}
-
-	// Validate the patched document against the provided schema (only if schema is not nil).
-	if schema != nil {
-		if err := patchedDoc.Validate(schema); err != nil {
-			slog.Error("Patched document failed schema validation", "error", err, "path", document.getPath())
-			response := map[string]interface{}{
-				"uri":         "/v1/" + databaseName + document.getPath(),
-				"patchFailed": true,
-				"message":     fmt.Sprintf("patched document failed validation: %s", err.Error()),
-			}
-			responseBytes, _ := json.Marshal(response)
-			w.WriteHeader(http.StatusOK)
-			w.Write(responseBytes)
-			return
-		}
-	}
-
-	// Marshal the patched document back to bytes
-	patchedBytes, err := json.Marshal(patchedDoc)
-	if err != nil {
-		slog.Error("Error marshaling patched document", "error", err)
-		response := map[string]interface{}{
-			"uri":         "/v1/" + databaseName + document.getPath(),
-			"patchFailed": true,
-			"message":     "Internal error: could not serialize patched document.",
-		}
-		responseBytes, _ := json.Marshal(response)
-		w.WriteHeader(http.StatusOK)
-		w.Write(responseBytes)
-		return
-	}
-
-	// Update the document with the patched content
-	document.updateContent(patchedBytes, username)
 
 	// Success response
 	response := map[string]interface{}{
@@ -551,6 +490,85 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 	if parentCollection != nil {
 		BroadcastUpdate(fullDocPath, document, parentCollection)
 	}
+}
+
+// patchDocument is a helper function that locks the document, patches it, validates the patch,
+// and applies the edit; when it's done, it unlocks the document.
+// TODO: Finish documentation
+func patchDocument(w http.ResponseWriter, document *Document, databaseName string, operations []patchOperation, schema *jsonschema.Schema, username string) bool {
+	// Lock!
+	document.mtx.Lock()
+	defer document.mtx.Unlock()
+
+	// Get the current document content
+	currentDocBytes := document.doc
+
+	// Unmarshal into JSONValue
+	var currentDoc jsondata.JSONValue
+	if err := json.Unmarshal(currentDocBytes, &currentDoc); err != nil {
+		slog.Error("Error unmarshaling current document", "error", err)
+		response := map[string]interface{}{
+			"uri":         "/v1/" + databaseName + document.getPath(),
+			"patchFailed": true,
+			"message":     "Internal error: could not parse current document.",
+		}
+		responseBytes, _ := json.Marshal(response)
+		w.WriteHeader(http.StatusOK)
+		w.Write(responseBytes)
+		return true
+	}
+
+	// Apply the patch operations atomically
+	patchedDoc, err := applyPatchOperations(currentDoc, operations)
+	if err != nil {
+		slog.Info("Patch failed", "error", err, "path", document.getPath())
+		response := map[string]interface{}{
+			"uri":         "/v1/" + databaseName + document.getPath(),
+			"patchFailed": true,
+			"message":     err.Error(),
+		}
+		responseBytes, _ := json.Marshal(response)
+		w.WriteHeader(http.StatusOK)
+		w.Write(responseBytes)
+		return true
+	}
+
+	// Validate the patched document against the provided schema (only if schema is not nil).
+	if schema != nil {
+		if err := patchedDoc.Validate(schema); err != nil {
+			slog.Error("Patched document failed schema validation", "error", err, "path", document.getPath())
+			response := map[string]interface{}{
+				"uri":         "/v1/" + databaseName + document.getPath(),
+				"patchFailed": true,
+				"message":     fmt.Sprintf("patched document failed validation: %s", err.Error()),
+			}
+			responseBytes, _ := json.Marshal(response)
+			w.WriteHeader(http.StatusOK)
+			w.Write(responseBytes)
+			return true
+		}
+	}
+
+	// Marshal the patched document back to bytes
+	patchedBytes, err := json.Marshal(patchedDoc)
+	if err != nil {
+		slog.Error("Error marshaling patched document", "error", err)
+		response := map[string]interface{}{
+			"uri":         "/v1/" + databaseName + document.getPath(),
+			"patchFailed": true,
+			"message":     "Internal error: could not serialize patched document.",
+		}
+		responseBytes, _ := json.Marshal(response)
+		w.WriteHeader(http.StatusOK)
+		w.Write(responseBytes)
+		return false
+	}
+
+	// Update the document with the patched content
+	document.doc = patchedBytes
+	document.meta.lastModifiedBy = username
+	document.meta.lastModifiedAt = time.Now().UnixMilli()
+	return false
 }
 
 // Delete removes the specified document or collection from the database.
