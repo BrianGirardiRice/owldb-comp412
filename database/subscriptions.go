@@ -150,7 +150,7 @@ func SubscribeHandler(w http.ResponseWriter, r *http.Request, resource interface
 	} else if isCollection {
 		// For collections, only send initial state if there are documents.
 		allDocsJson := make([]json.RawMessage, 0)
-		docs, err := coll.ListAllInCollection()
+		docs, err := coll.listAllInCollection()
 		if err != nil {
 			slog.Error("Failed to list initial collection", "path", subscriptionPath, "error", err)
 			http.Error(w, "Failed to list collection", http.StatusInternalServerError)

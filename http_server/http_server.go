@@ -1,30 +1,18 @@
 // Package http_server implements HTTP handlers that interact with the document
-// database. It definds endpoints that call helper functions from database to create,
-// retrieve, upload, modify, and delete databases, collections, and documents.
+// database. It defines endpoints that call helper functions from the database
+// package to create, retrieve, upload, modify, and delete databases,
+// collections, and documents.
 package http_server
 
 import (
-	"cmp"
-	"context"
-	"iter"
 	"log/slog"
 	"net/http"
 	"os"
-
-	//"sync"
 
 	"strings"
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/logger"
 )
-
-// DBIndex is the interface for database indexes
-type DBIndex[K cmp.Ordered, V any] interface {
-	Upsert(key K, onUpsert func(key K, currValue V, exists bool) (newValue V, err error)) (updated bool, err error)
-	Remove(key K, onRemove func(key K, currValue V) (err error)) (removedValue V, removed bool, err error)
-	Find(key K) (foundValue V, found bool)
-	Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error)
-}
 
 // IAuth defines the interface for authentication providers.
 // Used as dependency injection to avoid importing from package auth.
@@ -66,39 +54,39 @@ func New(h *Handler) http.Handler {
 
 		// Passes the username into all of them, even though not required for some of them
 		switch r.Method {
-			case http.MethodGet:
-				h.Get(w, r, username)
-			case http.MethodPost:
-				h.Post(w, r, username)
-			case http.MethodPut:
-				slog.Info("Reached the put")
-				h.Put(w, r, username)
-			case http.MethodPatch:
-				h.Patch(w, r, username)
-			case http.MethodDelete:
-				h.Delete(w, r, username)
-			default:
-				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			}
+		case http.MethodGet:
+			h.Get(w, r, username)
+		case http.MethodPost:
+			h.Post(w, r, username)
+		case http.MethodPut:
+			slog.Info("Reached the put")
+			h.Put(w, r, username)
+		case http.MethodPatch:
+			h.Patch(w, r, username)
+		case http.MethodDelete:
+			h.Delete(w, r, username)
+		default:
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		}
 	})
 
 	// Handles the /auth routes
 	mux.HandleFunc("/auth", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
-			// No middleware required for this route
-			case http.MethodPost:
-				slog.Info("Logging in user")
-				h.auth.Login(w, r)
-			case http.MethodDelete:
-				username, ok := authMiddleware(w, r, h.auth)
-				if !ok {
-					return
-				}
-				slog.Info("Logout authorized", "user", username)
-				h.auth.Logout(w, r)
-			default:
-				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		// No middleware required for this route
+		case http.MethodPost:
+			slog.Info("Logging in user")
+			h.auth.Login(w, r)
+		case http.MethodDelete:
+			username, ok := authMiddleware(w, r, h.auth)
+			if !ok {
+				return
 			}
+			slog.Info("Logout authorized", "user", username)
+			h.auth.Logout(w, r)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
 	})
 
 	return optionsMiddleware(mux)

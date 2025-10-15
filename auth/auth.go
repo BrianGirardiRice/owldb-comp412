@@ -1,7 +1,7 @@
 // Package auth implements user authentication for the OwlDB server.
 //
 // It defines an AuthService that provides login, logout, and token validation
-// endpoints. Tokens are stored and managed through an injected TokenStore.
+// endpoints. Tokens are stored and managed through an injected tokenStore.
 package auth
 
 import (
@@ -18,14 +18,14 @@ type LoginRequest struct {
 }
 
 // AuthService handles authentication and token management logic.
-// It depends on a TokenStore (injected)
+// It depends on a tokenStore (injected)
 type AuthService struct {
-	store TokenStore
+	store tokenStore
 }
 
 // NewAuthService constructs and returns an AuthService
-// using the provided TokenStore.
-func NewAuthService(store TokenStore) *AuthService {
+// using the provided tokenStore.
+func NewAuthService(store tokenStore) *AuthService {
 	return &AuthService{store: store}
 }
 
@@ -41,36 +41,36 @@ func (s *AuthService) Login(w http.ResponseWriter, r *http.Request) {
 
 	var loginReq LoginRequest
 	if err := json.NewDecoder(r.Body).Decode(&loginReq); err != nil {
-		http.Error(w, "Invalid request payload", http.StatusBadRequest)
 		slog.Error("Login: invalid request payload")
+		http.Error(w, "Invalid request payload", http.StatusBadRequest)
 		return
 	}
 	if loginReq.Username == "" {
-		http.Error(w, "Username is required", http.StatusBadRequest)
 		slog.Error("Login: username is required")
+		http.Error(w, "Username is required", http.StatusBadRequest)
 		return
 	}
 
 	//Generate secure random token (32 bytes)
-	token, err := GenerateToken(32)
+	token, err := generateToken(32)
 	if err != nil {
-		http.Error(w, "Error generating token", http.StatusInternalServerError)
 		slog.Error("Login: error generating token:")
+		http.Error(w, "Error generating token", http.StatusInternalServerError)
 		return
 	}
 
 	expiry := time.Now().UTC().Add(time.Hour)
 	if err := s.store.Save(token, loginReq.Username, expiry); err != nil {
-		http.Error(w, "Error saving token", http.StatusInternalServerError)
 		slog.Error("Login: error saving token")
+		http.Error(w, "Error saving token", http.StatusInternalServerError)
 		return
 	}
 
 	resp := map[string]string{"token": token}
 	response, err := json.Marshal(resp)
 	if err != nil {
-		http.Error(w, "Error preparing response", http.StatusInternalServerError)
 		slog.Error("Login: error preparing response")
+		http.Error(w, "Error preparing response", http.StatusInternalServerError)
 		return
 	}
 
@@ -92,21 +92,21 @@ func (s *AuthService) Logout(w http.ResponseWriter, r *http.Request) {
 
 	authHeader := r.Header.Get("Authorization")
 	if authHeader == "" {
-		http.Error(w, "No token provided", http.StatusUnauthorized)
 		slog.Error("Logout: no token provided")
+		http.Error(w, "No token provided", http.StatusUnauthorized)
 		return
 	}
 	if !strings.HasPrefix(authHeader, "Bearer ") {
-		http.Error(w, "Invalid authorization header", http.StatusUnauthorized)
 		slog.Error("Logout: invalid authorization header")
+		http.Error(w, "Invalid authorization header", http.StatusUnauthorized)
 		return
 	}
 	token := strings.TrimSpace(authHeader[len("Bearer "):])
 
 	removed, err := s.store.Delete(token)
 	if err != nil || !removed {
-		http.Error(w, "Invalid token", http.StatusUnauthorized)
 		slog.Error("Logout: invalid token")
+		http.Error(w, "Invalid token", http.StatusUnauthorized)
 		return
 	}
 
@@ -122,7 +122,7 @@ func (s *AuthService) Logout(w http.ResponseWriter, r *http.Request) {
 //	(username, true) if the token exists and has not expired.
 //	("", false) if the token is invalid or expired.
 //
-// Expired tokens are automatically removed from the TokenStore.
+// Expired tokens are automatically removed from the tokenStore.
 func (s *AuthService) ValidateToken(token string) (string, bool) {
 	t, ok, err := s.store.Get(token)
 	if err != nil || !ok {

@@ -26,23 +26,23 @@ type TestClient struct {
 }
 
 // Helper function to create a test server
-func setupTestServer(t *testing.T) (*httptest.Server, *auth.TokenStorage) {
+func setupTestServer(t *testing.T) *httptest.Server {
 	store := auth.NewTokenStorage()
 	authSvc := auth.NewAuthService(store)
 
 	// Load schema
 	compiler := jsonschema.NewCompiler()
-	sch, err := compiler.Compile("test_files/schemas/schema1.json")
+	sch, err := compiler.Compile("../test_files/schemas/schema1.json")
 	if err != nil {
 		t.Fatalf("Failed to compile schema: %v", err)
 	}
 
-	indexFactory := &SimpleMapIndexFactory{}
+	indexFactory := NewSkipListIndexFactory(32)
 	root := database.NewRootDocument(indexFactory)
 	h := http_server.NewHandler(root, sch, authSvc)
 	handler := http_server.New(h)
 
-	return httptest.NewServer(handler), store
+	return httptest.NewServer(handler)
 }
 
 // Helper to create authenticated client
@@ -152,7 +152,7 @@ func (c *TestClient) deleteDocument(path string) error {
 
 // Test: Concurrent database creation
 func TestConcurrentDatabaseCreation(t *testing.T) {
-	server, _ := setupTestServer(t)
+	server := setupTestServer(t)
 	defer server.Close()
 
 	numClients := 10
@@ -182,7 +182,7 @@ func TestConcurrentDatabaseCreation(t *testing.T) {
 
 // Test: Concurrent document writes to same collection
 func TestConcurrentDocumentWrites(t *testing.T) {
-	server, _ := setupTestServer(t)
+	server := setupTestServer(t)
 	defer server.Close()
 
 	// Setup: Create database
@@ -226,13 +226,13 @@ func TestConcurrentDocumentWrites(t *testing.T) {
 
 // Test: Concurrent reads and writes
 func TestConcurrentReadsAndWrites(t *testing.T) {
-	server, _ := setupTestServer(t)
+	server := setupTestServer(t)
 	defer server.Close()
 
 	// Setup
 	client := createClient(t, server, 0)
 	client.createDatabase("testdb")
-	
+
 	// Pre-populate some documents
 	for i := 0; i < 10; i++ {
 		doc := map[string]interface{}{
@@ -245,7 +245,7 @@ func TestConcurrentReadsAndWrites(t *testing.T) {
 	numReaders := 10
 	numWriters := 10
 	duration := 2 * time.Second
-	
+
 	var wg sync.WaitGroup
 	stopChan := make(chan struct{})
 	errors := make(chan error, numReaders+numWriters)
@@ -256,7 +256,7 @@ func TestConcurrentReadsAndWrites(t *testing.T) {
 		go func(readerID int) {
 			defer wg.Done()
 			client := createClient(t, server, readerID+1000)
-			
+
 			for {
 				select {
 				case <-stopChan:
@@ -280,7 +280,7 @@ func TestConcurrentReadsAndWrites(t *testing.T) {
 		go func(writerID int) {
 			defer wg.Done()
 			client := createClient(t, server, writerID+2000)
-			
+
 			counter := 0
 			for {
 				select {
@@ -317,13 +317,13 @@ func TestConcurrentReadsAndWrites(t *testing.T) {
 
 // Test: Concurrent document updates (same document)
 func TestConcurrentDocumentUpdates(t *testing.T) {
-	server, _ := setupTestServer(t)
+	server := setupTestServer(t)
 	defer server.Close()
 
 	// Setup
 	client := createClient(t, server, 0)
 	client.createDatabase("testdb")
-	
+
 	initialDoc := map[string]interface{}{
 		"name": "Initial",
 		"age":  0,
@@ -374,7 +374,7 @@ func TestConcurrentDocumentUpdates(t *testing.T) {
 
 // Test: Concurrent deletes
 func TestConcurrentDeletes(t *testing.T) {
-	server, _ := setupTestServer(t)
+	server := setupTestServer(t)
 	defer server.Close()
 
 	// Setup
@@ -426,7 +426,7 @@ func TestConcurrentDeletes(t *testing.T) {
 
 // Test: Token expiry and concurrent auth
 func TestConcurrentAuthentication(t *testing.T) {
-	server, _ := setupTestServer(t)
+	server := setupTestServer(t)
 	defer server.Close()
 
 	numClients := 20
@@ -437,10 +437,10 @@ func TestConcurrentAuthentication(t *testing.T) {
 		wg.Add(1)
 		go func(clientID int) {
 			defer wg.Done()
-			
+
 			// Login
 			client := createClient(t, server, clientID)
-			
+
 			// Verify token works
 			if err := client.createDatabase(fmt.Sprintf("db%d", clientID)); err != nil {
 				errors <- fmt.Errorf("client %d failed to use token: %v", clientID, err)
@@ -479,7 +479,7 @@ func TestStressTestMixedOperations(t *testing.T) {
 		t.Skip("Skipping stress test in short mode")
 	}
 
-	server, _ := setupTestServer(t)
+	server := setupTestServer(t)
 	defer server.Close()
 
 	// Setup
@@ -488,10 +488,10 @@ func TestStressTestMixedOperations(t *testing.T) {
 
 	numClients := 15
 	duration := 3 * time.Second
-	
+
 	var wg sync.WaitGroup
 	stopChan := make(chan struct{})
-	
+
 	operationCounts := struct {
 		sync.Mutex
 		writes  int
@@ -504,7 +504,7 @@ func TestStressTestMixedOperations(t *testing.T) {
 		go func(clientID int) {
 			defer wg.Done()
 			client := createClient(t, server, clientID+100)
-			
+
 			counter := 0
 			for {
 				select {
@@ -512,7 +512,7 @@ func TestStressTestMixedOperations(t *testing.T) {
 					return
 				default:
 					docName := fmt.Sprintf("doc_%d_%d", clientID, counter)
-					
+
 					// Mix of operations
 					switch counter % 5 {
 					case 0, 1, 2: // 60% writes
@@ -544,7 +544,7 @@ func TestStressTestMixedOperations(t *testing.T) {
 							}
 						}
 					}
-					
+
 					counter++
 					time.Sleep(10 * time.Millisecond)
 				}
@@ -566,7 +566,7 @@ func TestStressTestMixedOperations(t *testing.T) {
 
 // Test: Concurrent POST operations (random names)
 func TestConcurrentPostOperations(t *testing.T) {
-	server, _ := setupTestServer(t)
+	server := setupTestServer(t)
 	defer server.Close()
 
 	client := createClient(t, server, 0)
@@ -586,10 +586,10 @@ func TestConcurrentPostOperations(t *testing.T) {
 			for j := 0; j < postsPerClient; j++ {
 				doc := map[string]interface{}{
 					"name": fmt.Sprintf("Posted by %d #%d", clientID, j),
-					"age":  clientID * 10 + j,
+					"age":  clientID*10 + j,
 				}
 				body, _ := json.Marshal(doc)
-				
+
 				resp, err := client.makeRequest("POST", "/v1/postdb", body)
 				if err != nil {
 					t.Errorf("POST failed: %v", err)
