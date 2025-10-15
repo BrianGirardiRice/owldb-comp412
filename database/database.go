@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/jsondata"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -389,8 +390,185 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 // Patch applies partial modifications to an existing document or collection.
 //
 // TODO: Update this when Patch is implimented
-func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username string) {
-	w.Write([]byte("RootDocument Patch called for user: " + username))
+func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
+	path := r.URL.Path
+	trimmed_path := strings.Trim(path, "/")
+	parts := strings.Split(trimmed_path, "/")
+
+	// Need at least v1/database/document
+	if len(parts) < 3 || parts[1] == "" {
+		slog.Error("Insufficient path length for PATCH", "requested_path", strings.Join(parts, "/"))
+		http.Error(w, "No document path specified in URL.", http.StatusBadRequest)
+		return
+	}
+
+	databaseName := parts[1]
+	db, ok := rd.getChildCollectionByName(databaseName)
+	if !ok {
+		slog.Error("Database does not exist", "requested_path", strings.Join(parts[:2], "/"))
+		http.Error(w, "Database not found: "+databaseName, http.StatusNotFound)
+		return
+	}
+
+	// Navigate to the document
+	file, err := traversePath(db, parts[2:])
+	if err != nil {
+		slog.Error("traversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
+		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
+		return
+	}
+
+	// PATCH only works on documents, not collections
+	document, isDocument := file.(*Document)
+	if !isDocument {
+		slog.Error("PATCH can only be applied to documents", "requested_path", strings.Join(parts, "/"))
+		http.Error(w, "PATCH can only be applied to documents, not collections.", http.StatusBadRequest)
+		return
+	}
+
+	// Read the patch operations from the request body
+	patchData, err := io.ReadAll(r.Body)
+	if err != nil {
+		slog.Error("Error reading PATCH body", "error", err)
+		http.Error(w, "Error reading request body.", http.StatusBadRequest)
+		return
+	}
+
+	// Parse the patch operations
+	operations, err := parsePatchOperations(patchData)
+	if err != nil {
+		slog.Error("Error parsing patch operations", "error", err)
+		response := map[string]interface{}{
+			"uri":         "/v1/" + databaseName + document.getPath(),
+			"patchFailed": true,
+			"message":     fmt.Sprintf("Invalid patch format: %s", err.Error()),
+		}
+		responseBytes, _ := json.Marshal(response)
+		w.WriteHeader(http.StatusOK)
+		w.Write(responseBytes)
+		return
+	}
+
+	// Lock, read old document, apply patch, validate, and unlock using this helper function
+	failed := patchDocument(w, document, databaseName, operations, schema, username)
+	if failed {
+		// No need to write error code, it's all done in the helper function
+		return
+	}
+
+	// Success response
+	response := map[string]interface{}{
+		"uri":         "/v1/" + databaseName + document.getPath(),
+		"patchFailed": false,
+		"message":     "patch applied",
+	}
+	responseBytes, _ := json.Marshal(response)
+
+	slog.Info("Patch applied successfully", "path", document.getPath())
+	w.WriteHeader(http.StatusOK)
+	w.Write(responseBytes)
+
+	// Broadcast the update to subscribers
+	fullDocPath := "/" + databaseName + document.getPath()
+	slog.Info("Broadcasting document update after patch", "path", fullDocPath)
+
+	// Get the parent collection for broadcasting
+	parentPathParts := parts[2 : len(parts)-1]
+	var parentCollection *Collection
+	if len(parentPathParts) == 0 {
+		// Document is directly in the database
+		parentCollection = db
+	} else {
+		parent, err := traversePath(db, parentPathParts)
+		if err == nil {
+			if coll, ok := parent.(*Collection); ok {
+				parentCollection = coll
+			}
+		}
+	}
+
+	if parentCollection != nil {
+		BroadcastUpdate(fullDocPath, document, parentCollection)
+	}
+}
+
+// patchDocument is a helper function that locks the document, patches it, validates the patch,
+// and applies the edit; when it's done, it unlocks the document.
+// TODO: Finish documentation
+func patchDocument(w http.ResponseWriter, document *Document, databaseName string, operations []patchOperation, schema *jsonschema.Schema, username string) bool {
+	// Lock!
+	document.mtx.Lock()
+	defer document.mtx.Unlock()
+
+	// Get the current document content
+	currentDocBytes := document.doc
+
+	// Unmarshal into JSONValue
+	var currentDoc jsondata.JSONValue
+	if err := json.Unmarshal(currentDocBytes, &currentDoc); err != nil {
+		slog.Error("Error unmarshaling current document", "error", err)
+		response := map[string]interface{}{
+			"uri":         "/v1/" + databaseName + document.getPath(),
+			"patchFailed": true,
+			"message":     "Internal error: could not parse current document.",
+		}
+		responseBytes, _ := json.Marshal(response)
+		w.WriteHeader(http.StatusOK)
+		w.Write(responseBytes)
+		return true
+	}
+
+	// Apply the patch operations atomically
+	patchedDoc, err := applyPatchOperations(currentDoc, operations)
+	if err != nil {
+		slog.Info("Patch failed", "error", err, "path", document.getPath())
+		response := map[string]interface{}{
+			"uri":         "/v1/" + databaseName + document.getPath(),
+			"patchFailed": true,
+			"message":     err.Error(),
+		}
+		responseBytes, _ := json.Marshal(response)
+		w.WriteHeader(http.StatusOK)
+		w.Write(responseBytes)
+		return true
+	}
+
+	// Validate the patched document against the provided schema (only if schema is not nil).
+	if schema != nil {
+		if err := patchedDoc.Validate(schema); err != nil {
+			slog.Error("Patched document failed schema validation", "error", err, "path", document.getPath())
+			response := map[string]interface{}{
+				"uri":         "/v1/" + databaseName + document.getPath(),
+				"patchFailed": true,
+				"message":     fmt.Sprintf("patched document failed validation: %s", err.Error()),
+			}
+			responseBytes, _ := json.Marshal(response)
+			w.WriteHeader(http.StatusOK)
+			w.Write(responseBytes)
+			return true
+		}
+	}
+
+	// Marshal the patched document back to bytes
+	patchedBytes, err := json.Marshal(patchedDoc)
+	if err != nil {
+		slog.Error("Error marshaling patched document", "error", err)
+		response := map[string]interface{}{
+			"uri":         "/v1/" + databaseName + document.getPath(),
+			"patchFailed": true,
+			"message":     "Internal error: could not serialize patched document.",
+		}
+		responseBytes, _ := json.Marshal(response)
+		w.WriteHeader(http.StatusOK)
+		w.Write(responseBytes)
+		return false
+	}
+
+	// Update the document with the patched content
+	document.doc = patchedBytes
+	document.meta.lastModifiedBy = username
+	document.meta.lastModifiedAt = time.Now().UnixMilli()
+	return false
 }
 
 // Delete removes the specified document or collection from the database.
@@ -523,7 +701,7 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 
 		// Broadcast before deleting
 		BroadcastDelete(fullDocPath, collection)
-		
+
 		deleted, err := collection.deleteDocument(childName)
 		if err != nil {
 			slog.Error("DeleteDocument: internal error", "error", err, "document", childName)
@@ -563,7 +741,7 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 			"collectionPath", fullCollPath,
 			"collectionSubs", subCount)
 		subscribersMtx.Unlock()
-		
+
 		// IMPORTANT: Broadcast BEFORE deleting so subscribers receive the event
 		// Pass the actual collection instance for instance tracking
 		BroadcastCollectionDelete(fullCollPath, coll)

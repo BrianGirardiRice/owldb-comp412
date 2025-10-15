@@ -4,14 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database/index"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // mustMarshal is a helper that panics if a value cannot be marshalled to JSON.
@@ -771,16 +772,680 @@ func TestMetaMarshalJSON(t *testing.T) {
 // TestHTTPPatch covers PATCH request handling
 func TestHTTPPatch(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
-	root := NewRootDocument(indexFactory)
 
-	t.Run("Patch Not Implemented", func(t *testing.T) {
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", nil)
+	t.Run("Patch ArrayAdd Success", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"tags":["a","b"],"name":"test"}`), "user1")
+
+		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"c"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1")
+		root.Patch(w, req, "user2", nil)
 
-		body, _ := io.ReadAll(w.Body)
-		if !bytes.Contains(body, []byte("user1")) {
-			t.Error("expected response to contain username")
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != false {
+			t.Errorf("expected patchFailed=false, got %v", response["patchFailed"])
+		}
+
+		// Verify the document was updated
+		doc, _ := db.getChildByName("doc1")
+		if !bytes.Contains(doc.doc, []byte(`"c"`)) {
+			t.Error("document should contain added tag 'c'")
+		}
+	})
+
+	t.Run("Patch ArrayAdd Idempotent", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"tags":["a","b"]}`), "user1")
+
+		// Add element that already exists
+		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"a"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != false {
+			t.Error("idempotent ArrayAdd should succeed")
+		}
+	})
+
+	t.Run("Patch ArrayRemove Success", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"tags":["a","b","c"]}`), "user1")
+
+		patchOps := `[{"op":"ArrayRemove","path":"/tags","value":"b"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user2", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		// Verify the element was removed
+		doc, _ := db.getChildByName("doc1")
+		if bytes.Contains(doc.doc, []byte(`"b"`)) {
+			t.Error("document should not contain removed tag 'b'")
+		}
+		if !bytes.Contains(doc.doc, []byte(`"a"`)) || !bytes.Contains(doc.doc, []byte(`"c"`)) {
+			t.Error("document should still contain tags 'a' and 'c'")
+		}
+	})
+
+	t.Run("Patch ArrayRemove Idempotent", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"tags":["a","b"]}`), "user1")
+
+		// Remove element that doesn't exist
+		patchOps := `[{"op":"ArrayRemove","path":"/tags","value":"z"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != false {
+			t.Error("idempotent ArrayRemove should succeed")
+		}
+	})
+
+	t.Run("Patch ObjectAdd Success", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"name":"test"}`), "user1")
+
+		patchOps := `[{"op":"ObjectAdd","path":"/age","value":25}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user2", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		// Verify the property was added
+		doc, _ := db.getChildByName("doc1")
+		if !bytes.Contains(doc.doc, []byte(`"age"`)) || !bytes.Contains(doc.doc, []byte(`25`)) {
+			t.Error("document should contain added property 'age'")
+		}
+	})
+
+	t.Run("Patch ObjectAdd Idempotent", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"name":"test","age":30}`), "user1")
+
+		// Add property that already exists
+		patchOps := `[{"op":"ObjectAdd","path":"/age","value":25}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != false {
+			t.Error("idempotent ObjectAdd should succeed")
+		}
+
+		// Verify original value is preserved
+		doc, _ := db.getChildByName("doc1")
+		if !bytes.Contains(doc.doc, []byte(`30`)) {
+			t.Error("document should preserve original age value")
+		}
+	})
+
+	t.Run("Patch Multiple Operations", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"name":"test","tags":["a","b"]}`), "user1")
+
+		patchOps := `[
+			{"op":"ArrayAdd","path":"/tags","value":"c"},
+			{"op":"ObjectAdd","path":"/age","value":25},
+			{"op":"ArrayRemove","path":"/tags","value":"a"}
+		]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user2", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != false {
+			t.Errorf("expected patchFailed=false, got %v: %v", response["patchFailed"], response["message"])
+		}
+
+		// Verify all operations were applied
+		doc, _ := db.getChildByName("doc1")
+		if bytes.Contains(doc.doc, []byte(`"a"`)) {
+			t.Error("document should not contain removed tag 'a'")
+		}
+		if !bytes.Contains(doc.doc, []byte(`"c"`)) {
+			t.Error("document should contain added tag 'c'")
+		}
+		if !bytes.Contains(doc.doc, []byte(`"age"`)) {
+			t.Error("document should contain added property 'age'")
+		}
+	})
+
+	t.Run("Patch Nested Path", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"user":{"tags":["a","b"]}}`), "user1")
+
+		patchOps := `[{"op":"ArrayAdd","path":"/user/tags","value":"c"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != false {
+			t.Errorf("expected patchFailed=false, got %v: %v", response["patchFailed"], response["message"])
+		}
+	})
+
+	t.Run("Patch Document Not Found", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.createDatabaseCollection("testDB")
+
+		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"a"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/nonexistent", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusNotFound {
+			t.Errorf("expected 404, got %d", w.Code)
+		}
+	})
+
+	t.Run("Patch Database Not Found", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+
+		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"a"}]`
+		req := httptest.NewRequest("PATCH", "/v1/nonexistentDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusNotFound {
+			t.Errorf("expected 404, got %d", w.Code)
+		}
+	})
+
+	t.Run("Patch On Collection", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.createDatabaseCollection("testDB")
+
+		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"a"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400, got %d", w.Code)
+		}
+	})
+
+	t.Run("Patch Invalid JSON", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"name":"test"}`), "user1")
+
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(`{invalid json}`))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != true {
+			t.Error("expected patchFailed=true for invalid JSON")
+		}
+	})
+
+	t.Run("Patch Invalid Operation", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"name":"test"}`), "user1")
+
+		patchOps := `[{"op":"InvalidOp","path":"/name","value":"new"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != true {
+			t.Error("expected patchFailed=true for invalid operation")
+		}
+	})
+
+	t.Run("Patch Path Not Found", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"name":"test"}`), "user1")
+
+		patchOps := `[{"op":"ArrayAdd","path":"/nonexistent/tags","value":"a"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != true {
+			t.Error("expected patchFailed=true for nonexistent path")
+		}
+		if !strings.Contains(response["message"].(string), "path not found") {
+			t.Errorf("expected 'path not found' in message, got: %v", response["message"])
+		}
+	})
+
+	t.Run("Patch ArrayAdd To Non-Array", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"name":"test"}`), "user1")
+
+		patchOps := `[{"op":"ArrayAdd","path":"/name","value":"a"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != true {
+			t.Error("expected patchFailed=true when adding to non-array")
+		}
+	})
+
+	t.Run("Patch ObjectAdd To Array", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"tags":["a","b"]}`), "user1")
+
+		patchOps := `[{"op":"ObjectAdd","path":"/tags/newprop","value":"x"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != true {
+			t.Error("expected patchFailed=true when adding property to array")
+		}
+	})
+
+	t.Run("Patch Malformed Path", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+
+		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"a"}]`
+		req := httptest.NewRequest("PATCH", "/v1/", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400, got %d", w.Code)
+		}
+	})
+
+	t.Run("Patch Updates Metadata", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"tags":["a"]}`), "user1")
+
+		time.Sleep(2 * time.Millisecond)
+
+		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"b"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user2", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		doc, _ := db.getChildByName("doc1")
+		if doc.meta.lastModifiedBy != "user2" {
+			t.Errorf("expected lastModifiedBy to be 'user2', got '%s'", doc.meta.lastModifiedBy)
+		}
+		if doc.meta.lastModifiedAt <= doc.meta.createdAt {
+			t.Error("lastModifiedAt should be updated")
+		}
+	})
+
+	t.Run("Patch Atomic Operations", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"tags":["a","b"],"name":"test"}`), "user1")
+
+		// One valid and one invalid operation - all should fail
+		patchOps := `[
+			{"op":"ArrayAdd","path":"/tags","value":"c"},
+			{"op":"ArrayAdd","path":"/nonexistent","value":"x"}
+		]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != true {
+			t.Error("expected patchFailed=true when any operation fails")
+		}
+
+		// Verify document was not modified at all
+		doc, _ := db.getChildByName("doc1")
+		if bytes.Contains(doc.doc, []byte(`"c"`)) {
+			t.Error("document should not be modified when patch fails")
+		}
+	})
+
+	t.Run("Patch Concurrent Updates Same Document", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"tags":[],"count":0}`), "user1")
+
+		numClients := 20
+		var wg sync.WaitGroup
+		errors := make(chan error, numClients)
+
+		for i := 0; i < numClients; i++ {
+			wg.Add(1)
+			go func(clientID int) {
+				defer wg.Done()
+
+				tag := fmt.Sprintf("tag%d", clientID)
+				patchOps := fmt.Sprintf(`[{"op":"ArrayAdd","path":"/tags","value":"%s"}]`, tag)
+				req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+				w := httptest.NewRecorder()
+				root.Patch(w, req, fmt.Sprintf("user%d", clientID), nil)
+
+				if w.Code != http.StatusOK {
+					errors <- fmt.Errorf("client %d: expected 200, got %d", clientID, w.Code)
+					return
+				}
+
+				var response map[string]interface{}
+				json.Unmarshal(w.Body.Bytes(), &response)
+				if response["patchFailed"] == true {
+					errors <- fmt.Errorf("client %d: patch failed: %v", clientID, response["message"])
+				}
+			}(i)
+		}
+
+		wg.Wait()
+		close(errors)
+
+		for err := range errors {
+			t.Error(err)
+		}
+
+		// Verify all tags were added
+		doc, _ := db.getChildByName("doc1")
+		for i := 0; i < numClients; i++ {
+			tag := fmt.Sprintf("tag%d", i)
+			if !bytes.Contains(doc.doc, []byte(tag)) {
+				t.Errorf("document should contain tag '%s'", tag)
+			}
+		}
+	})
+
+	t.Run("Patch Concurrent Different Documents", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+
+		numDocs := 20
+		for i := 0; i < numDocs; i++ {
+			db.upsertDocument(fmt.Sprintf("doc%d", i), []byte(`{"tags":[]}`), "user1")
+		}
+
+		var wg sync.WaitGroup
+		errors := make(chan error, numDocs)
+
+		for i := 0; i < numDocs; i++ {
+			wg.Add(1)
+			go func(docID int) {
+				defer wg.Done()
+
+				patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"new"}]`
+				req := httptest.NewRequest("PATCH", fmt.Sprintf("/v1/testDB/doc%d", docID), bytes.NewBufferString(patchOps))
+				w := httptest.NewRecorder()
+				root.Patch(w, req, "user1", nil)
+
+				if w.Code != http.StatusOK {
+					errors <- fmt.Errorf("doc %d: expected 200, got %d", docID, w.Code)
+					return
+				}
+
+				var response map[string]interface{}
+				json.Unmarshal(w.Body.Bytes(), &response)
+				if response["patchFailed"] == true {
+					errors <- fmt.Errorf("doc %d: patch failed: %v", docID, response["message"])
+				}
+			}(i)
+		}
+
+		wg.Wait()
+		close(errors)
+
+		for err := range errors {
+			t.Error(err)
+		}
+
+		// Verify all documents were patched
+		for i := 0; i < numDocs; i++ {
+			doc, exists := db.getChildByName(fmt.Sprintf("doc%d", i))
+			if !exists {
+				t.Errorf("doc%d should exist", i)
+				continue
+			}
+			if !bytes.Contains(doc.doc, []byte(`"new"`)) {
+				t.Errorf("doc%d should contain patched value", i)
+			}
+		}
+	})
+
+	t.Run("Patch Concurrent Mixed Operations", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"items":["initial"],"props":{}}`), "user1")
+
+		numOperations := 30
+		var wg sync.WaitGroup
+		successCount := sync.WaitGroup{}
+		successCount.Add(0)
+
+		for i := 0; i < numOperations; i++ {
+			wg.Add(1)
+			go func(opID int) {
+				defer wg.Done()
+
+				var patchOps string
+				if opID%3 == 0 {
+					patchOps = fmt.Sprintf(`[{"op":"ArrayAdd","path":"/items","value":"item%d"}]`, opID)
+				} else if opID%3 == 1 {
+					patchOps = fmt.Sprintf(`[{"op":"ObjectAdd","path":"/prop%d","value":%d}]`, opID, opID)
+				} else {
+					patchOps = `[{"op":"ArrayRemove","path":"/items","value":"initial"}]`
+				}
+
+				req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+				w := httptest.NewRecorder()
+				root.Patch(w, req, fmt.Sprintf("user%d", opID), nil)
+
+				if w.Code == http.StatusOK {
+					var response map[string]interface{}
+					json.Unmarshal(w.Body.Bytes(), &response)
+					if response["patchFailed"] == false {
+						successCount.Add(1)
+					}
+				}
+			}(i)
+		}
+
+		wg.Wait()
+
+		// Just verify the document is still valid JSON and not corrupted
+		doc, exists := db.getChildByName("doc1")
+		if !exists {
+			t.Fatal("document should still exist")
+		}
+
+		var parsed map[string]interface{}
+		if err := json.Unmarshal(doc.doc, &parsed); err != nil {
+			t.Errorf("document should still be valid JSON: %v", err)
+		}
+	})
+
+	t.Run("Patch With Schema Validation", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"name":"test","age":25}`), "user1")
+
+		// A simple schema that requires 'name' to be a string and 'age' to be a number
+		compiler := jsonschema.NewCompiler()
+		schema, err := compiler.Compile("../test_files/schemas/schema1.json")
+		if err != nil {
+			t.Fatalf("Failed to compile schema: %v", err)
+		}
+
+		// Valid patch
+		patchOps := `[{"op":"ObjectAdd","path":"/tags","value":["a","b"]}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", schema)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != false {
+			t.Errorf("valid patch should succeed: %v", response["message"])
+		}
+	})
+
+	t.Run("Patch Array Index Access", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"items":[{"tags":["a","b"]},{"tags":["c","d"]}]}`), "user1")
+
+		// Add to nested array at index 0
+		patchOps := `[{"op":"ArrayAdd","path":"/items/0/tags","value":"z"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != false {
+			t.Errorf("expected patchFailed=false, got %v: %v", response["patchFailed"], response["message"])
+		}
+
+		// Verify the nested array was updated
+		doc, _ := db.getChildByName("doc1")
+		if !bytes.Contains(doc.doc, []byte(`"z"`)) {
+			t.Error("document should contain added tag 'z' in nested array")
+		}
+	})
+
+	t.Run("Patch Empty Path Error", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"name":"test"}`), "user1")
+
+		patchOps := `[{"op":"ArrayAdd","path":"","value":"a"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != true {
+			t.Error("expected patchFailed=true for empty path")
+		}
+	})
+
+	t.Run("Patch Missing Required Fields", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"name":"test"}`), "user1")
+
+		// Missing 'op' field
+		patchOps := `[{"path":"/tags","value":"a"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != true {
+			t.Error("expected patchFailed=true for missing op field")
 		}
 	})
 }

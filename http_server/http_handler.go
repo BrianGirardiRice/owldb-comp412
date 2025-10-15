@@ -27,7 +27,7 @@ type IDatabase interface {
 	Get(w http.ResponseWriter, r *http.Request, username string)
 	Post(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema)
 	Put(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema)
-	Patch(w http.ResponseWriter, r *http.Request, username string)
+	Patch(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema)
 	Delete(w http.ResponseWriter, r *http.Request, username string)
 }
 
@@ -67,7 +67,7 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request, username string) {
 //
 // TODO: Update this when Patch is implimented
 func (h *Handler) Patch(w http.ResponseWriter, r *http.Request, username string) {
-	h.db.Patch(w, r, username)
+	h.db.Patch(w, r, username, h.schema)
 }
 
 // Post handles POST requests to create a new document with a random name
