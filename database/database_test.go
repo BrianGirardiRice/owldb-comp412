@@ -791,13 +791,14 @@ func TestBroadcastFunctions(t *testing.T) {
 
 	t.Run("BroadcastUpdate", func(t *testing.T) {
 		doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
+		coll := newCollection("/testDB", indexFactory)
 
 		ch := make(chan sseEvent, 10)
 		subscribersMtx.Lock()
-		docSubscribers["/testDB/doc1"] = []chan sseEvent{ch}
+		docSubscribers["/testDB/doc1"] = []subscriptionInfo{{ch: ch, instance: doc}}
 		subscribersMtx.Unlock()
 
-		BroadcastUpdate("/testDB/doc1", doc)
+		BroadcastUpdate("/testDB/doc1", doc, coll)
 
 		select {
 		case ev := <-ch:
@@ -805,7 +806,7 @@ func TestBroadcastFunctions(t *testing.T) {
 				t.Errorf("expected update event, got %s", ev.eventType)
 			}
 		case <-time.After(100 * time.Millisecond):
-			// No event received is also acceptable (non-blocking send)
+			t.Error("expected to receive update event")
 		}
 
 		subscribersMtx.Lock()
@@ -815,24 +816,27 @@ func TestBroadcastFunctions(t *testing.T) {
 	})
 
 	t.Run("BroadcastUpdate Nil Document", func(t *testing.T) {
-		BroadcastUpdate("/testDB/doc1", nil)
+		BroadcastUpdate("/testDB/doc1", nil, nil)
 	})
 
-	t.Run("BroadcastDelete", func(t *testing.T) {
+	t.Run("BroadcastUpdate Different Instance", func(t *testing.T) {
+		doc1 := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
+		doc2 := newDocument("/testDB/doc1", []byte(`{"test":"data2"}`), "user2", indexFactory)
+		coll := newCollection("/testDB", indexFactory)
+
 		ch := make(chan sseEvent, 10)
 		subscribersMtx.Lock()
-		docSubscribers["/testDB/doc1"] = []chan sseEvent{ch}
+		docSubscribers["/testDB/doc1"] = []subscriptionInfo{{ch: ch, instance: doc1}}
 		subscribersMtx.Unlock()
 
-		BroadcastDelete("/testDB/doc1")
+		// Broadcast update for doc2 (different instance)
+		BroadcastUpdate("/testDB/doc1", doc2, coll)
 
 		select {
-		case ev := <-ch:
-			if ev.eventType != "delete" {
-				t.Errorf("expected delete event, got %s", ev.eventType)
-			}
+		case <-ch:
+			t.Error("should not receive event for different instance")
 		case <-time.After(100 * time.Millisecond):
-			// No event received is also acceptable
+			// Correct - no event received
 		}
 
 		subscribersMtx.Lock()
@@ -841,13 +845,67 @@ func TestBroadcastFunctions(t *testing.T) {
 		close(ch)
 	})
 
-	t.Run("BroadcastCollectionDelete", func(t *testing.T) {
+	t.Run("BroadcastUpdate To Collection Subscriber", func(t *testing.T) {
+		doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
+		coll := newCollection("/testDB", indexFactory)
+
 		ch := make(chan sseEvent, 10)
 		subscribersMtx.Lock()
-		collectionSubscribers["/testDB/coll1"] = []chan sseEvent{ch}
+		collectionSubscribers["/testDB"] = []subscriptionInfo{{ch: ch, instance: coll}}
 		subscribersMtx.Unlock()
 
-		BroadcastCollectionDelete("/testDB/coll1")
+		BroadcastUpdate("/testDB/doc1", doc, coll)
+
+		select {
+		case ev := <-ch:
+			if ev.eventType != "update" {
+				t.Errorf("expected update event, got %s", ev.eventType)
+			}
+		case <-time.After(100 * time.Millisecond):
+			t.Error("expected collection subscriber to receive update event")
+		}
+
+		subscribersMtx.Lock()
+		delete(collectionSubscribers, "/testDB")
+		subscribersMtx.Unlock()
+		close(ch)
+	})
+
+	t.Run("BroadcastUpdate To Collection Subscriber Different Instance", func(t *testing.T) {
+		doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
+		coll1 := newCollection("/testDB", indexFactory)
+		coll2 := newCollection("/testDB", indexFactory) // Different instance
+
+		ch := make(chan sseEvent, 10)
+		subscribersMtx.Lock()
+		collectionSubscribers["/testDB"] = []subscriptionInfo{{ch: ch, instance: coll1}}
+		subscribersMtx.Unlock()
+
+		// Broadcast with coll2 (different instance)
+		BroadcastUpdate("/testDB/doc1", doc, coll2)
+
+		select {
+		case <-ch:
+			t.Error("collection subscriber should not receive event for different collection instance")
+		case <-time.After(100 * time.Millisecond):
+			// Correct - no event received
+		}
+
+		subscribersMtx.Lock()
+		delete(collectionSubscribers, "/testDB")
+		subscribersMtx.Unlock()
+		close(ch)
+	})
+
+	t.Run("BroadcastDelete", func(t *testing.T) {
+		coll := newCollection("/testDB", indexFactory)
+
+		ch := make(chan sseEvent, 10)
+		subscribersMtx.Lock()
+		docSubscribers["/testDB/doc1"] = []subscriptionInfo{{ch: ch, instance: nil}}
+		subscribersMtx.Unlock()
+
+		BroadcastDelete("/testDB/doc1", coll)
 
 		select {
 		case ev := <-ch:
@@ -855,7 +913,81 @@ func TestBroadcastFunctions(t *testing.T) {
 				t.Errorf("expected delete event, got %s", ev.eventType)
 			}
 		case <-time.After(100 * time.Millisecond):
-			// No event received is also acceptable
+			t.Error("expected to receive delete event")
+		}
+
+		subscribersMtx.Lock()
+		delete(docSubscribers, "/testDB/doc1")
+		subscribersMtx.Unlock()
+		close(ch)
+	})
+
+	t.Run("BroadcastDelete To Collection Subscriber", func(t *testing.T) {
+		coll := newCollection("/testDB", indexFactory)
+
+		ch := make(chan sseEvent, 10)
+		subscribersMtx.Lock()
+		collectionSubscribers["/testDB"] = []subscriptionInfo{{ch: ch, instance: coll}}
+		subscribersMtx.Unlock()
+
+		BroadcastDelete("/testDB/doc1", coll)
+
+		select {
+		case ev := <-ch:
+			if ev.eventType != "delete" {
+				t.Errorf("expected delete event, got %s", ev.eventType)
+			}
+		case <-time.After(100 * time.Millisecond):
+			t.Error("expected collection subscriber to receive delete event")
+		}
+
+		subscribersMtx.Lock()
+		delete(collectionSubscribers, "/testDB")
+		subscribersMtx.Unlock()
+		close(ch)
+	})
+
+	t.Run("BroadcastCollectionDelete", func(t *testing.T) {
+		coll := newCollection("/testDB/coll1", indexFactory)
+
+		ch := make(chan sseEvent, 10)
+		subscribersMtx.Lock()
+		collectionSubscribers["/testDB/coll1"] = []subscriptionInfo{{ch: ch, instance: coll}}
+		subscribersMtx.Unlock()
+
+		BroadcastCollectionDelete("/testDB/coll1", coll)
+
+		select {
+		case ev := <-ch:
+			if ev.eventType != "delete" {
+				t.Errorf("expected delete event, got %s", ev.eventType)
+			}
+		case <-time.After(100 * time.Millisecond):
+			t.Error("expected to receive delete event")
+		}
+
+		subscribersMtx.Lock()
+		delete(collectionSubscribers, "/testDB/coll1")
+		subscribersMtx.Unlock()
+		close(ch)
+	})
+
+	t.Run("BroadcastCollectionDelete Different Instance", func(t *testing.T) {
+		coll1 := newCollection("/testDB/coll1", indexFactory)
+		coll2 := newCollection("/testDB/coll1", indexFactory) // Different instance
+
+		ch := make(chan sseEvent, 10)
+		subscribersMtx.Lock()
+		collectionSubscribers["/testDB/coll1"] = []subscriptionInfo{{ch: ch, instance: coll1}}
+		subscribersMtx.Unlock()
+
+		BroadcastCollectionDelete("/testDB/coll1", coll2)
+
+		select {
+		case <-ch:
+			t.Error("should not receive event for different collection instance")
+		case <-time.After(100 * time.Millisecond):
+			// Correct - no event received
 		}
 
 		subscribersMtx.Lock()
@@ -898,37 +1030,52 @@ func TestSubscriptionHelpers(t *testing.T) {
 	})
 
 	t.Run("AddSubscriber", func(t *testing.T) {
-		testMap := make(map[string][]chan sseEvent)
+		indexFactory := &SimpleMapIndexFactory{}
+		testMap := make(map[string][]subscriptionInfo)
 		ch := make(chan sseEvent, 1)
+		doc := newDocument("/test/path", []byte(`{}`), "user1", indexFactory)
 
-		addSubscriber(testMap, "/test/path", ch)
+		addSubscriber(testMap, "/test/path", ch, doc)
 
 		if len(testMap["/test/path"]) != 1 {
 			t.Error("subscriber was not added")
 		}
 
+		if testMap["/test/path"][0].instance != doc {
+			t.Error("subscriber instance not set correctly")
+		}
+
 		delete(testMap, "/test/path")
+		close(ch)
 	})
 
 	t.Run("RemoveSubscriber", func(t *testing.T) {
-		testMap := make(map[string][]chan sseEvent)
+		testMap := make(map[string][]subscriptionInfo)
 		ch := make(chan sseEvent, 1)
-		testMap["/test/path"] = []chan sseEvent{ch}
+		testMap["/test/path"] = []subscriptionInfo{{ch: ch, instance: nil}}
 
 		removeSubscriber(testMap, "/test/path", ch)
 
 		if len(testMap["/test/path"]) != 0 {
 			t.Error("subscriber was not removed")
 		}
+
+		close(ch)
 	})
 
 	t.Run("SendToSubscribers", func(t *testing.T) {
+		indexFactory := &SimpleMapIndexFactory{}
+		doc := newDocument("/test/doc", []byte(`{}`), "user1", indexFactory)
+
 		ch1 := make(chan sseEvent, 1)
 		ch2 := make(chan sseEvent, 1)
-		subs := []chan sseEvent{ch1, ch2}
+		subs := []subscriptionInfo{
+			{ch: ch1, instance: doc},
+			{ch: ch2, instance: doc},
+		}
 
 		ev := sseEvent{eventType: "test", data: "data", id: "1"}
-		sendToSubscribers(subs, ev)
+		sendToSubscribers(subs, ev, doc)
 
 		select {
 		case received := <-ch1:
@@ -936,28 +1083,52 @@ func TestSubscriptionHelpers(t *testing.T) {
 				t.Error("incorrect event type received")
 			}
 		case <-time.After(100 * time.Millisecond):
-			// Non-blocking send may not deliver
+			t.Error("expected to receive event")
 		}
 
 		close(ch1)
 		close(ch2)
 	})
 
+	t.Run("SendToSubscribers Different Instance", func(t *testing.T) {
+		indexFactory := &SimpleMapIndexFactory{}
+		doc1 := newDocument("/test/doc", []byte(`{}`), "user1", indexFactory)
+		doc2 := newDocument("/test/doc", []byte(`{}`), "user2", indexFactory)
+
+		ch := make(chan sseEvent, 1)
+		subs := []subscriptionInfo{{ch: ch, instance: doc1}}
+
+		ev := sseEvent{eventType: "test", data: "data", id: "1"}
+		sendToSubscribers(subs, ev, doc2) // Different instance
+
+		select {
+		case <-ch:
+			t.Error("should not receive event for different instance")
+		case <-time.After(100 * time.Millisecond):
+			// Correct - no event received
+		}
+
+		close(ch)
+	})
+
 	t.Run("SendToSubscribers Full Channel", func(t *testing.T) {
-		ch := make(chan sseEvent)
-		subs := []chan sseEvent{ch}
+		indexFactory := &SimpleMapIndexFactory{}
+		doc := newDocument("/test/doc", []byte(`{}`), "user1", indexFactory)
+
+		ch := make(chan sseEvent) // No buffer
+		subs := []subscriptionInfo{{ch: ch, instance: doc}}
 
 		ev := sseEvent{eventType: "test", data: "data", id: "1"}
 
 		done := make(chan bool)
 		go func() {
-			sendToSubscribers(subs, ev)
+			sendToSubscribers(subs, ev, doc)
 			done <- true
 		}()
 
 		select {
 		case <-done:
-			// Success - didn't block
+			// Success - didn't block (event was dropped)
 		case <-time.After(200 * time.Millisecond):
 			t.Error("sendToSubscribers blocked on full channel")
 		}
