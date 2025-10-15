@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"sync/atomic"
 )
 
 // sseEvent represents a single SSE (Server-Sent Event) message.
@@ -45,18 +46,13 @@ var subscribersMtx sync.Mutex
 
 // eventCounter tracks the total number of SSE events sent.
 // Used to generate unique event IDs for SSE messages.
-var eventCounter uint64
-
-// counterMtx protects concurrent access to eventCounter.
-var counterMtx sync.Mutex
+var eventCounter atomic.Uint64
 
 // nextEventID generates and returns a new unique event ID for SSE messages.
 // Event IDs are monotonically increasing integers.
 func nextEventID() string {
-	counterMtx.Lock()
-	defer counterMtx.Unlock()
-	eventCounter++
-	return fmt.Sprintf("%d", eventCounter)
+	id := eventCounter.Add(1)
+	return fmt.Sprintf("%d", id)
 }
 
 // addSubscriber adds a subscriber channel to the specified subscription map (document or collection).
@@ -96,7 +92,7 @@ func removeSubscriber(subMap map[string][]subscriptionInfo, path string, ch chan
 
 // SubscribeHandler establishes an SSE connection with a client.
 //
-// It sends the initial resource state (document or collection) as an "update" event,
+// It sends the initial resource state (document or collection) as an update event,
 // followed by any subsequent update or delete events until the client disconnects.
 // The connection persists even after receiving a delete event, but no events from
 // recreated resources with the same name will be sent (different instance).
@@ -231,7 +227,6 @@ func SubscribeHandler(w http.ResponseWriter, r *http.Request, resource interface
 			fmt.Fprintf(w, "event: %s\ndata: %s\nid: %s\n\n", ev.eventType, ev.data, ev.id)
 			flusher.Flush()
 
-			// Do NOT close connection on delete - let it persist.
 			// The client can choose to close if they want, but the subscription stays alive.
 
 		case <-comment.C:
