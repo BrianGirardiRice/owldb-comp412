@@ -8,14 +8,6 @@ import (
 	"sync"
 )
 
-// DBIndex is the interface
-type DBIndex[K cmp.Ordered, V any] interface {
-	Upsert(key K, onUpsert func(key K, currValue V, exists bool) (newValue V, err error)) (updated bool, err error)
-	Remove(key K, onRemove func(ky K, currValue V) (err error)) (removedValue V, removed bool, err error)
-	Find(key K) (foundValue V, found bool)
-	Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error)
-}
-
 // simpleMapIndex: coarse-grained map-backed index that implements DBIndex.
 // Upsert/Remove take the callback and invoke it while holding the index lock,
 // so the provided callback runs atomically with respect to other index ops.
@@ -82,6 +74,13 @@ func (s *simpleMapIndex[K, V]) Find(key K) (foundValue V, found bool) {
 
 // Query queries the index with a read lock
 func (s *simpleMapIndex[K, V]) Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error) {
+	// Check context before doing any work
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	default:
+	}
+
 	// Snapshot map under read-lock. Respect ctx cancellation while snapshotting.
 	s.mtx.RLock()
 	snapshot := make(map[K]V, len(s.m))
@@ -104,6 +103,9 @@ func (s *simpleMapIndex[K, V]) Query(ctx context.Context, start K, end K) (iter.
 	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
 
 	// Build the seq that yields keys in [start,end] inclusive.
+	// We need to return a iter.Seq2[K, V]
+	// https://pkg.go.dev/iter
+	// type Seq2[K, V any] func(yield func(K, V) bool)
 	seq := func(yield func(K, V) bool) {
 		var zeroK K
 		for _, k := range keys {

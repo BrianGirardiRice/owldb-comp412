@@ -60,6 +60,19 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 		return
 	}
 
+	mode := r.URL.Query().Get("mode")
+	if mode == "subscribe" {
+		subscriptionPath := "/" + strings.Join(parts[1:], "/")
+
+		slog.Info("Setting up subscription",
+			"subscription_path", subscriptionPath,
+			"url_path", path,
+			"parts", parts)
+
+		SubscribeHandler(w, r, file, subscriptionPath)
+		return
+	}
+
 	collection, isCollection := file.(*Collection)
 	document, isDocument := file.(*Document)
 	if isCollection {
@@ -75,7 +88,7 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 			return
 		}
 		for _, doc := range docs {
-			marshalled, err := doc.marshalJSON()
+			marshalled, err := doc.MarshalJSON()
 			if err != nil {
 				slog.Error("Get: error marshaling documents", "error", err)
 				http.Error(w, `"internal server error"`, http.StatusInternalServerError)
@@ -171,7 +184,7 @@ func (rd *rootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 			http.Error(w, "Error generating name for document", http.StatusInternalServerError)
 			return
 		}
-		_, exists := parentCollection.getChildByName(fileName)
+		_, exists := parentCollection.getChildByName(randName)
 		if !exists {
 			fileName = randName
 			break
@@ -308,13 +321,24 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			return
 		}
 
-		// Validate the document against the provided schema.
-		if err := docValue.Validate(schema); err != nil {
-			slog.Error("document failed schema validation", "error", err)
-			validationErr := fmt.Sprintf(`{"error": "document failed validation: %s"}`, err)
-			http.Error(w, validationErr, http.StatusBadRequest)
-			return
+		//CHOOSE BETWEEN ONE OF THESE TWO
+
+		// Validate the document against the provided schema (only if schema is not nil).
+		if schema != nil {
+			if err := docValue.Validate(schema); err != nil {
+				slog.Error("document failed schema validation", "error", err)
+				validationErr := fmt.Sprintf(`{"error": "document failed validation: %s"}`, err)
+				http.Error(w, validationErr, http.StatusBadRequest)
+				return
+			}
 		}
+		// Validate the document against the provided schema.
+		// if err := docValue.Validate(schema); err != nil {
+		// 	slog.Error("document failed schema validation", "error", err)
+		// 	validationErr := fmt.Sprintf(`{"error": "document failed validation: %s"}`, err)
+		// 	http.Error(w, validationErr, http.StatusBadRequest)
+		// 	return
+		// }
 
 		document, replaced := collection.upsertDocument(fileName, bytes, username)
 		response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + document.getPath()})
@@ -328,6 +352,11 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			slog.Error("JSON marshaling failed", "database", databaseName, "error", err)
 			http.Error(w, "Internal error.", http.StatusInternalServerError)
 		}
+
+		fullDocPath := "/" + databaseName + document.GetPath()
+		slog.Info("Broadcasting document update", "path", fullDocPath)
+		BroadcastUpdate(fullDocPath, document)
+
 
 	} else if isDocument {
 		// Parent is a Document. Uploading collection.
@@ -345,6 +374,11 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			slog.Error("JSON marshaling failed", "database", databaseName, "path", document.getPath(), "error", err2)
 			http.Error(w, "Internal error.", http.StatusInternalServerError)
 		}
+
+		fullDocPath := "/" + databaseName + document.GetPath()
+		slog.Info("Broadcasting document update", "path", fullDocPath)
+		BroadcastUpdate(fullDocPath, document)
+
 	} else {
 		slog.Error("Delete path does not lead to valid document or collection", "trimmed_path", trimmed_path)
 		http.Error(w, "Error: path does not lead to a valid document or collection.", http.StatusBadRequest)
@@ -425,6 +459,9 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 	path := r.URL.Path
 	trimmed_path := strings.Trim(path, "/")
 	parts := strings.Split(trimmed_path, "/")
+
+	slog.Info("DeletePath called", "url_path", path, "trimmed", trimmed_path, "parts", parts)
+
 	if len(parts) < 3 {
 		slog.Error("Insufficient path length for DELETE", "requested_path", strings.Join(parts, "/"))
 		http.Error(w, "No document path specified in URL.", http.StatusBadRequest)
@@ -450,8 +487,43 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 	childName := parts[len(parts)-1]
 	collection, isCollection := parent.(*Collection)
 	document, isDocument := parent.(*Document)
+
 	if isCollection {
-		// Parent is a Collection. Deleting Documeunt
+		// Parent is a Collection. Deleting Document
+
+		// Check if document exists before trying to delete
+		_, exists := collection.getChildByName(childName)
+		if !exists {
+			slog.Warn("DeleteDocument: document not found", "document", childName)
+			http.Error(w, "Document not found: "+childName, http.StatusNotFound)
+			return
+		}
+
+		// Construct the full path for broadcast
+		// The subscription path should match what was used in SubscribeHandler
+		fullDocPath := "/" + strings.Join(parts[1:], "/")
+
+		slog.Info("Broadcasting document delete",
+			"full_path", fullDocPath,
+			"database", databaseName,
+			"parts", parts,
+			"childName", childName)
+
+		// Check if there are any subscribers before broadcasting
+		subscribersMtx.Lock()
+		subCount := len(docSubscribers[fullDocPath])
+		collectionPath := getParentPath(fullDocPath)
+		collSubCount := len(collectionSubscribers[collectionPath])
+		slog.Info("Subscriber counts before delete",
+			"docPath", fullDocPath,
+			"docSubs", subCount,
+			"collectionPath", collectionPath,
+			"collectionSubs", collSubCount)
+		subscribersMtx.Unlock()
+
+		// Broadcast before deleting
+		BroadcastDelete(fullDocPath)
+
 		deleted, err := collection.deleteDocument(childName)
 		if err != nil {
 			slog.Error("DeleteDocument: internal error", "error", err, "document", childName)
@@ -459,12 +531,41 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 			return
 		}
 		if !deleted {
-			slog.Warn("DeleteDocument: document not found", "document", childName)
+			slog.Warn("DeleteDocument: document not found after check", "document", childName)
 			http.Error(w, "Document not found: "+childName, http.StatusNotFound)
 			return
 		}
+
 	} else if isDocument {
-		//Parent is a Document. Deleting Collection
+		// Parent is a Document. Deleting Collection
+
+		// Check if collection exists before trying to delete
+		_, exists := document.getChildCollectionByName(childName)
+		if !exists {
+			slog.Warn("DeleteCollection: collection not found", "collection", childName)
+			http.Error(w, "Collection not found: "+childName, http.StatusNotFound)
+			return
+		}
+
+		// Construct the full path for broadcast
+		fullCollPath := "/" + strings.Join(parts[1:], "/")
+
+		slog.Info("Broadcasting collection delete",
+			"full_path", fullCollPath,
+			"database", databaseName,
+			"parts", parts,
+			"childName", childName)
+
+		// Check if there are any subscribers before broadcasting
+		subscribersMtx.Lock()
+		subCount := len(collectionSubscribers[fullCollPath])
+		slog.Info("Subscriber counts before delete",
+			"collectionPath", fullCollPath,
+			"collectionSubs", subCount)
+		subscribersMtx.Unlock()
+
+		// Broadcast before deleting
+		BroadcastCollectionDelete(fullCollPath)
 		deleted, err := document.deleteCollection(childName)
 		if err != nil {
 			slog.Error("DeleteCollection: internal error", "error", err, "collection", childName)
@@ -472,10 +573,11 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 			return
 		}
 		if !deleted {
-			slog.Warn("DeleteCollection: collection not found", "collection", childName)
+			slog.Warn("DeleteCollection: collection not found after check", "collection", childName)
 			http.Error(w, "Collection not found: "+childName, http.StatusNotFound)
 			return
 		}
+
 	} else {
 		slog.Error("Delete path does not lead to valid document or collection", "requested_path", strings.Join(parts, "/"))
 		http.Error(w, "Error: path does not lead to a valid document or collection.", http.StatusBadRequest)

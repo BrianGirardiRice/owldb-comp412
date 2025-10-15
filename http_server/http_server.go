@@ -5,27 +5,14 @@
 package http_server
 
 import (
-	"cmp"
-	"context"
-	"iter"
 	"log/slog"
 	"net/http"
 	"os"
-
-	//"sync"
 
 	"strings"
 
 	"github.com/RICE-COMP318-FALL25/owldb-p1group34/logger"
 )
-
-// DBIndex is the interface for database indexes
-type DBIndex[K cmp.Ordered, V any] interface {
-	Upsert(key K, onUpsert func(key K, currValue V, exists bool) (newValue V, err error)) (updated bool, err error)
-	Remove(key K, onRemove func(key K, currValue V) (err error)) (removedValue V, removed bool, err error)
-	Find(key K) (foundValue V, found bool)
-	Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error)
-}
 
 // IAuth defines the interface for authentication providers.
 // Used as dependency injection to avoid importing from package auth.
