@@ -1814,7 +1814,7 @@ func TestSubscribeHandler(t *testing.T) {
 
 		done := make(chan bool)
 		go func() {
-			SubscribeHandler(w, req, doc, "/testDB/doc1")
+			SubscribeHandler(w, req, doc, "/testDB/doc1", true, false, doc, nil)
 			done <- true
 		}()
 
@@ -1844,7 +1844,7 @@ func TestSubscribeHandler(t *testing.T) {
 
 		done := make(chan bool)
 		go func() {
-			SubscribeHandler(w, req, coll, "/testDB")
+			SubscribeHandler(w, req, coll, "/testDB", false, true, nil, coll)
 			done <- true
 		}()
 

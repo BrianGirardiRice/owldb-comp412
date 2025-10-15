@@ -61,6 +61,9 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 		return
 	}
 
+	collection, isCollection := file.(*Collection)
+	document, isDocument := file.(*Document)
+
 	mode := r.URL.Query().Get("mode")
 	if mode == "subscribe" {
 		subscriptionPath := "/" + strings.Join(parts[1:], "/")
@@ -70,12 +73,10 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 			"url_path", path,
 			"parts", parts)
 
-		SubscribeHandler(w, r, file, subscriptionPath)
+		SubscribeHandler(w, r, file, subscriptionPath, isDocument, isCollection, document, collection)
 		return
 	}
 
-	collection, isCollection := file.(*Collection)
-	document, isDocument := file.(*Document)
 	if isCollection {
 		// Getting All Documents in Collection
 		// We need to Marshal each document, and then append them all to a list

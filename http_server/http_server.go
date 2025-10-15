@@ -59,7 +59,6 @@ func New(h *Handler) http.Handler {
 		case http.MethodPost:
 			h.Post(w, r, username)
 		case http.MethodPut:
-			slog.Info("Reached the put")
 			h.Put(w, r, username)
 		case http.MethodPatch:
 			h.Patch(w, r, username)

@@ -104,6 +104,8 @@ func generateToken(n int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
+// GC runs a garbage collection on the token storage, and deletes
+// any tokens that have been expired from the it was run.
 func (s *tokenStorage) GC(now time.Time) {
 	s.mtx.Lock()
 	defer s.mtx.Unlock()
