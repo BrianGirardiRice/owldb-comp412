@@ -2,6 +2,8 @@
 //
 // It provides mechanisms to manage real-time subscriptions for documents and collections,
 // allowing clients to receive live updates and deletions through persistent HTTP connections.
+// Subscriptions are tied to specific resource instances, so recreated resources with the
+// same name will not trigger events for existing subscriptions.
 package database
 
 import (
@@ -22,22 +24,34 @@ type sseEvent struct {
 	id        string
 }
 
+// subscriptionInfo tracks a subscriber and the specific resource instance they subscribed to.
+// This ensures that if a resource is deleted and recreated with the same path,
+// the old subscription won't receive events for the new instance.
+type subscriptionInfo struct {
+	ch       chan sseEvent // Channel for sending events to this subscriber
+	instance interface{}   // Pointer to the specific *Document or *Collection instance
+}
+
 // docSubscribers maps document paths to a list of subscribed channels.
-var docSubscribers = make(map[string][]chan sseEvent)
+// Each subscription tracks both the event channel and the specific document instance.
+var docSubscribers = make(map[string][]subscriptionInfo)
 
 // collectionSubscribers maps collection paths to their subscribed channels.
-var collectionSubscribers = make(map[string][]chan sseEvent)
+// Each subscription tracks both the event channel and the specific collection instance.
+var collectionSubscribers = make(map[string][]subscriptionInfo)
 
-// subscribersMtx protects access to both subscriber maps.
+// subscribersMtx protects concurrent access to both subscriber maps.
 var subscribersMtx sync.Mutex
 
 // eventCounter tracks the total number of SSE events sent.
+// Used to generate unique event IDs for SSE messages.
 var eventCounter uint64
 
 // counterMtx protects concurrent access to eventCounter.
 var counterMtx sync.Mutex
 
 // nextEventID generates and returns a new unique event ID for SSE messages.
+// Event IDs are monotonically increasing integers.
 func nextEventID() string {
 	counterMtx.Lock()
 	defer counterMtx.Unlock()
@@ -46,24 +60,26 @@ func nextEventID() string {
 }
 
 // addSubscriber adds a subscriber channel to the specified subscription map (document or collection).
-func addSubscriber(subMap map[string][]chan sseEvent, path string, ch chan sseEvent) {
+// The instance parameter is a pointer to the specific resource being subscribed to,
+// ensuring events are only sent for this particular instance.
+func addSubscriber(subMap map[string][]subscriptionInfo, path string, ch chan sseEvent, instance interface{}) {
 	subscribersMtx.Lock()
 	defer subscribersMtx.Unlock()
 
-	// Append the subscriber channel to the list for the given path.
-	subMap[path] = append(subMap[path], ch)
+	// Append the subscriber info to the list for the given path.
+	subMap[path] = append(subMap[path], subscriptionInfo{ch: ch, instance: instance})
 	slog.Info("Subscriber added", "path", path, "total", len(subMap[path]))
 }
 
 // removeSubscriber removes a subscriber channel from the specified subscription map.
 // If the last subscriber is removed for a path, the map entry is deleted entirely.
-func removeSubscriber(subMap map[string][]chan sseEvent, path string, ch chan sseEvent) {
+func removeSubscriber(subMap map[string][]subscriptionInfo, path string, ch chan sseEvent) {
 	subscribersMtx.Lock()
 	defer subscribersMtx.Unlock()
 
 	subs := subMap[path]
 	for i, sub := range subs {
-		if sub == ch {
+		if sub.ch == ch {
 			// Remove the matching channel from the slice.
 			subMap[path] = append(subs[:i], subs[i+1:]...)
 			if len(subMap[path]) == 0 {
@@ -80,8 +96,13 @@ func removeSubscriber(subMap map[string][]chan sseEvent, path string, ch chan ss
 
 // SubscribeHandler establishes an SSE connection with a client.
 //
-// It sends the initial resource state (document or collection) followed by
-// any subsequent update or delete events until the client disconnects.
+// It sends the initial resource state (document or collection) as an "update" event,
+// followed by any subsequent update or delete events until the client disconnects.
+// The connection persists even after receiving a delete event, but no events from
+// recreated resources with the same name will be sent (different instance).
+//
+// For collections, if the collection is empty, no initial update event is sent.
+// The connection simply waits for document creation/modification/deletion events.
 func SubscribeHandler(w http.ResponseWriter, r *http.Request, resource interface{}, subscriptionPath string) {
 	slog.Info("SSE subscription request received", "path", subscriptionPath)
 
@@ -100,6 +121,7 @@ func SubscribeHandler(w http.ResponseWriter, r *http.Request, resource interface
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 
 	// Determine whether the resource is a Document or Collection.
+	// We capture the actual pointers to track the specific instance.
 	doc, isDocument := resource.(*Document)
 	coll, isCollection := resource.(*Collection)
 
@@ -115,10 +137,12 @@ func SubscribeHandler(w http.ResponseWriter, r *http.Request, resource interface
 	}
 	slog.Info("Subscription type determined", "path", subscriptionPath, "type", resourceType)
 
-	// Send the initial snapshot of the resource to the client.
+	// Send initial state before starting subscription (only for non-empty resources).
+	var shouldSendInitial bool
 	var initialData string
+
 	if isDocument {
-		// Marshal a single document to JSON.
+		// For documents, always send the current state.
 		docJSON, err := doc.MarshalJSON()
 		if err != nil {
 			slog.Error("Failed to marshal initial document", "path", subscriptionPath, "error", err)
@@ -126,8 +150,9 @@ func SubscribeHandler(w http.ResponseWriter, r *http.Request, resource interface
 			return
 		}
 		initialData = string(docJSON)
+		shouldSendInitial = true // Always send initial state for documents
 	} else if isCollection {
-		// Marshal all documents in the collection into a JSON array.
+		// For collections, only send initial state if there are documents.
 		allDocsJson := make([]json.RawMessage, 0)
 		docs, err := coll.ListAllInCollection()
 		if err != nil {
@@ -135,36 +160,47 @@ func SubscribeHandler(w http.ResponseWriter, r *http.Request, resource interface
 			http.Error(w, "Failed to list collection", http.StatusInternalServerError)
 			return
 		}
-		for _, d := range docs {
-			marshalled, err := d.MarshalJSON()
-			if err != nil {
-				slog.Error("Failed to marshal document in collection", "path", subscriptionPath, "error", err)
-				continue
+
+		// Only send initial update if collection has documents.
+		if len(docs) > 0 {
+			for _, d := range docs {
+				marshalled, err := d.MarshalJSON()
+				if err != nil {
+					slog.Error("Failed to marshal document in collection", "path", subscriptionPath, "error", err)
+					continue
+				}
+				allDocsJson = append(allDocsJson, marshalled)
 			}
-			allDocsJson = append(allDocsJson, marshalled)
+			encoded, err := json.Marshal(allDocsJson)
+			if err != nil {
+				slog.Error("Failed to marshal collection", "path", subscriptionPath, "error", err)
+				http.Error(w, "Failed to marshal collection", http.StatusInternalServerError)
+				return
+			}
+			initialData = string(encoded)
+			shouldSendInitial = true
+		} else {
+			shouldSendInitial = false
+			slog.Info("Collection is empty, not sending initial update", "path", subscriptionPath)
 		}
-		encoded, err := json.Marshal(allDocsJson)
-		if err != nil {
-			slog.Error("Failed to marshal collection", "path", subscriptionPath, "error", err)
-			http.Error(w, "Failed to marshal collection", http.StatusInternalServerError)
-			return
-		}
-		initialData = string(encoded)
 	}
 
-	// Send the initial update event to the client.
-	fmt.Fprintf(w, "event: update\ndata: %s\nid: %s\n\n", initialData, nextEventID())
-	flusher.Flush()
-	slog.Info("Sent update state", "path", subscriptionPath, "type", resourceType)
+	// Send initial state as an "update" event only if there's content.
+	if shouldSendInitial {
+		fmt.Fprintf(w, "event: update\ndata: %s\nid: %s\n\n", initialData, nextEventID())
+		flusher.Flush()
+		slog.Info("Sent initial state as update event", "path", subscriptionPath, "type", resourceType)
+	}
 
 	// Create a channel for incoming events specific to this subscription.
 	eventCh := make(chan sseEvent, 10)
 
-	// Register the subscriber for either a document or a collection.
+	// Register the subscriber with the specific instance pointer.
+	// This ties the subscription to this exact resource instance.
 	if isDocument {
-		addSubscriber(docSubscribers, subscriptionPath, eventCh)
+		addSubscriber(docSubscribers, subscriptionPath, eventCh, doc)
 	} else {
-		addSubscriber(collectionSubscribers, subscriptionPath, eventCh)
+		addSubscriber(collectionSubscribers, subscriptionPath, eventCh, coll)
 	}
 
 	// Ensure cleanup and removal of the subscriber when the connection closes.
@@ -195,6 +231,9 @@ func SubscribeHandler(w http.ResponseWriter, r *http.Request, resource interface
 			fmt.Fprintf(w, "event: %s\ndata: %s\nid: %s\n\n", ev.eventType, ev.data, ev.id)
 			flusher.Flush()
 
+			// Do NOT close connection on delete - let it persist.
+			// The client can choose to close if they want, but the subscription stays alive.
+
 		case <-comment.C:
 			// Periodic comment line to prevent idle timeout.
 			slog.Debug("Sending comment", "path", subscriptionPath)
@@ -215,7 +254,11 @@ func SubscribeHandler(w http.ResponseWriter, r *http.Request, resource interface
 // BroadcastUpdate sends an "update" event to all subscribers of a document
 // and its parent collection. This keeps both document-level and
 // collection-level subscribers in sync.
-func BroadcastUpdate(docPath string, doc *Document) {
+//
+// Only subscribers to the specific document instance will receive the event.
+// Collection subscribers only receive updates if they're subscribed to the specific
+// collection instance that contains this document.
+func BroadcastUpdate(docPath string, doc *Document, parentCollection *Collection) {
 	if doc == nil {
 		slog.Error("BroadcastUpdate called with nil document", "path", docPath)
 		return
@@ -223,47 +266,48 @@ func BroadcastUpdate(docPath string, doc *Document) {
 
 	slog.Info("Broadcasting update event", "docPath", docPath)
 
-	// Marshal the document into JSON format.
+	// Marshal the document to get its full JSON representation.
 	docJSON, err := doc.MarshalJSON()
 	if err != nil {
 		slog.Error("BroadcastUpdate: failed to marshal document", "path", docPath, "error", err)
 		return
 	}
 
-	// Construct the payload containing path, document, and metadata.
-	updatePayload := map[string]interface{}{
-		"path": docPath,
-		"doc":  json.RawMessage(docJSON),
-		"meta": map[string]interface{}{
-			"timestamp": time.Now().Unix(),
-		},
-	}
-
-	payloadBytes, err := json.Marshal(updatePayload)
-	if err != nil {
-		slog.Error("BroadcastUpdate: failed to marshal update payload", "path", docPath, "error", err)
-		return
-	}
-
 	// Create the event struct for broadcasting.
 	ev := sseEvent{
 		eventType: "update",
-		data:      string(payloadBytes),
+		data:      string(docJSON),
 		id:        nextEventID(),
 	}
 
 	subscribersMtx.Lock()
 
-	// Send event to all subscribers of the document.
+	// Send to document subscribers (only those subscribed to this specific instance).
 	docSubCount := len(docSubscribers[docPath])
-	sendToSubscribers(docSubscribers[docPath], ev)
+	sendToSubscribers(docSubscribers[docPath], ev, doc)
 	slog.Debug("Sent to document subscribers", "docPath", docPath, "count", docSubCount)
 
-	// Send event to subscribers of the parent collection.
+	// Send to collection subscribers (parent collection).
+	// Only send to subscribers of the specific collection instance that contains this document.
 	collectionPath := getParentPath(docPath)
-	if collectionPath != "" {
+	if collectionPath != "" && parentCollection != nil {
 		collSubCount := len(collectionSubscribers[collectionPath])
-		sendToSubscribers(collectionSubscribers[collectionPath], ev)
+		for _, sub := range collectionSubscribers[collectionPath] {
+			// Only send if subscribed to this specific collection instance
+			if sub.instance != parentCollection {
+				slog.Debug("Skipping collection subscriber - different instance",
+					"subscribed_instance", fmt.Sprintf("%p", sub.instance),
+					"current_instance", fmt.Sprintf("%p", parentCollection))
+				continue
+			}
+
+			select {
+			case sub.ch <- ev:
+				// Successfully sent
+			default:
+				slog.Warn("Subscriber channel full, dropping event", "eventType", ev.eventType, "eventID", ev.id)
+			}
+		}
 		slog.Debug("Sent to collection subscribers", "collectionPath", collectionPath, "count", collSubCount)
 	}
 
@@ -275,7 +319,10 @@ func BroadcastUpdate(docPath string, doc *Document) {
 // BroadcastDelete sends a "delete" event for a single document.
 //
 // Notifies both document-level and collection-level subscribers that a document has been removed.
-func BroadcastDelete(docPath string) {
+// This should be called BEFORE actually deleting the document to ensure subscribers receive the event.
+// Delete events are sent to all document subscribers at the path (not instance-filtered).
+// Collection subscribers only receive the event if subscribed to the specific collection instance.
+func BroadcastDelete(docPath string, parentCollection *Collection) {
 	slog.Info("Broadcasting delete event", "docPath", docPath)
 
 	// Marshal the document path as the event data.
@@ -293,16 +340,39 @@ func BroadcastDelete(docPath string) {
 
 	subscribersMtx.Lock()
 
-	// Send event to document subscribers.
+	// Send to document subscribers (all subscribers at this path).
 	docSubCount := len(docSubscribers[docPath])
-	sendToSubscribers(docSubscribers[docPath], ev)
+	for _, sub := range docSubscribers[docPath] {
+		select {
+		case sub.ch <- ev:
+			// Successfully sent
+		default:
+			slog.Warn("Subscriber channel full, dropping event", "eventType", ev.eventType, "eventID", ev.id)
+		}
+	}
 	slog.Debug("Sent to document subscribers", "docPath", docPath, "count", docSubCount)
 
-	// Send event to the parent collection’s subscribers.
+	// Send to the parent collection's subscribers.
+	// Only send to subscribers of the specific collection instance.
 	collectionPath := getParentPath(docPath)
-	if collectionPath != "" {
+	if collectionPath != "" && parentCollection != nil {
 		collSubCount := len(collectionSubscribers[collectionPath])
-		sendToSubscribers(collectionSubscribers[collectionPath], ev)
+		for _, sub := range collectionSubscribers[collectionPath] {
+			// Only send if subscribed to this specific collection instance
+			if sub.instance != parentCollection {
+				slog.Debug("Skipping collection subscriber - different instance",
+					"subscribed_instance", fmt.Sprintf("%p", sub.instance),
+					"current_instance", fmt.Sprintf("%p", parentCollection))
+				continue
+			}
+
+			select {
+			case sub.ch <- ev:
+				// Successfully sent
+			default:
+				slog.Warn("Subscriber channel full, dropping event", "eventType", ev.eventType, "eventID", ev.id)
+			}
+		}
 		slog.Debug("Sent to collection subscribers", "collectionPath", collectionPath, "count", collSubCount)
 	}
 
@@ -313,8 +383,15 @@ func BroadcastDelete(docPath string) {
 
 // BroadcastCollectionDelete sends a "delete" event when a collection is removed.
 //
-// This notifies all clients subscribed to that collection.
-func BroadcastCollectionDelete(collectionPath string) {
+// This notifies all clients subscribed to that specific collection instance.
+// This should be called BEFORE actually deleting the collection to ensure subscribers receive the event.
+// Delete events are instance-filtered - only subscribers to this exact collection instance receive it.
+func BroadcastCollectionDelete(collectionPath string, coll *Collection) {
+	if coll == nil {
+		slog.Error("BroadcastCollectionDelete called with nil collection", "path", collectionPath)
+		return
+	}
+
 	slog.Info("Broadcasting collection delete event", "collectionPath", collectionPath)
 
 	// Marshal the collection path for transmission.
@@ -332,9 +409,24 @@ func BroadcastCollectionDelete(collectionPath string) {
 
 	subscribersMtx.Lock()
 
-	// Send event to all collection subscribers.
+	// Send to collection subscribers (only those subscribed to this specific instance).
 	subCount := len(collectionSubscribers[collectionPath])
-	sendToSubscribers(collectionSubscribers[collectionPath], ev)
+	for _, sub := range collectionSubscribers[collectionPath] {
+		// Only send if this is the same instance they subscribed to
+		if sub.instance != coll {
+			slog.Debug("Skipping subscriber - different collection instance",
+				"subscribed_instance", fmt.Sprintf("%p", sub.instance),
+				"current_instance", fmt.Sprintf("%p", coll))
+			continue
+		}
+
+		select {
+		case sub.ch <- ev:
+			// Successfully sent
+		default:
+			slog.Warn("Subscriber channel full, dropping event", "eventType", ev.eventType, "eventID", ev.id)
+		}
+	}
 	slog.Debug("Sent to collection subscribers", "collectionPath", collectionPath, "count", subCount)
 
 	subscribersMtx.Unlock()
@@ -342,13 +434,22 @@ func BroadcastCollectionDelete(collectionPath string) {
 	slog.Info("BroadcastCollectionDelete completed", "collectionPath", collectionPath, "eventID", ev.id)
 }
 
-// sendToSubscribers safely sends an SSE event to all subscribers in the provided list.
+// sendToSubscribers safely sends an SSE event to subscribers in the provided list.
+// Only sends to subscribers whose instance matches (for instance tracking).
 //
-// If a subscriber’s channel is full, the event is dropped and a warning is logged.
-func sendToSubscribers(subs []chan sseEvent, ev sseEvent) {
-	for _, ch := range subs {
+// If a subscriber's channel is full, the event is dropped and a warning is logged.
+func sendToSubscribers(subs []subscriptionInfo, ev sseEvent, instance interface{}) {
+	for _, sub := range subs {
+		// Only send if this is the same instance they subscribed to.
+		if sub.instance != instance {
+			slog.Debug("Skipping subscriber - different instance",
+				"subscribed_instance", fmt.Sprintf("%p", sub.instance),
+				"current_instance", fmt.Sprintf("%p", instance))
+			continue
+		}
+
 		select {
-		case ch <- ev:
+		case sub.ch <- ev:
 			// Successfully queued event to subscriber.
 		default:
 			// Drop the event if the channel buffer is full.

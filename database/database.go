@@ -347,7 +347,7 @@ func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 
 		fullDocPath := "/" + databaseName + document.GetPath()
 		slog.Info("Broadcasting document update", "path", fullDocPath)
-		BroadcastUpdate(fullDocPath, document)
+		BroadcastUpdate(fullDocPath, document, collection)
 
 
 	} else if isDocument {
@@ -366,9 +366,10 @@ func (rd *RootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			http.Error(w, "Internal error.", http.StatusInternalServerError)
 		}
 
-		fullDocPath := "/" + databaseName + document.GetPath()
-		slog.Info("Broadcasting document update", "path", fullDocPath)
-		BroadcastUpdate(fullDocPath, document)
+		// Shouldn't broadcast collection creation for a documentj
+		// fullDocPath := "/" + databaseName + document.GetPath()
+		// slog.Info("Broadcasting document update", "path", fullDocPath)
+		// BroadcastUpdate(fullDocPath, document)
 
 	} else {
 		http.Error(w, "Error: path does not lead to a valid document or collection.", http.StatusBadRequest)
@@ -503,7 +504,7 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 		subscribersMtx.Unlock()
 		
 		// Broadcast before deleting
-		BroadcastDelete(fullDocPath)
+		BroadcastDelete(fullDocPath, collection)
 		
 		deleted, err := collection.DeleteDocument(childName)
 		if err != nil {
@@ -521,7 +522,7 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 		// Parent is a Document. Deleting Collection
 		
 		// Check if collection exists before trying to delete
-		_, exists := document.GetChildCollectionByName(childName)
+		coll, exists := document.GetChildCollectionByName(childName)
 		if !exists {
 			slog.Warn("DeleteCollection: collection not found", "collection", childName)
 			http.Error(w, "Collection not found: "+childName, http.StatusNotFound)
@@ -545,8 +546,9 @@ func (rd *RootDocument) DeletePath(w http.ResponseWriter, r *http.Request, usern
 			"collectionSubs", subCount)
 		subscribersMtx.Unlock()
 		
-		// Broadcast before deleting
-		BroadcastCollectionDelete(fullCollPath)
+		// IMPORTANT: Broadcast BEFORE deleting so subscribers receive the event
+		// Pass the actual collection instance for instance tracking
+		BroadcastCollectionDelete(fullCollPath, coll)
 		deleted, err := document.DeleteCollection(childName)
 		if err != nil {
 			slog.Error("DeleteCollection: internal error", "error", err, "collection", childName)
