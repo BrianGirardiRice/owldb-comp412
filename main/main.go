@@ -69,7 +69,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	//Load and parse token file if not empty
+	//Load and parse token file if not empty.
 	if *tokenFlag != "" {
 		slog.Info("Loading tokens:", "tokens", *tokenFlag)
 
@@ -85,16 +85,16 @@ func main() {
 			os.Exit(2)
 		}
 
-		//Install tokens with expiry 24 hours from now
+		//Install tokens with expiry 24 hours from now.
 		expiry := time.Now().UTC().Add(24 * time.Hour)
 		for user, token := range tokens {
 
-			//Empty user or token are not allowed
+			//Empty user or token are not allowed,
 			if token == "" || user == "" {
 				slog.Warn("Skipping empty user or token", "user", user)
 				continue
 			}
-			// Try to save the token
+			// Try to save the token.
 			if err := store.Save(token, user, expiry); err != nil {
 				slog.Warn("Could not install token", "user", user, "error", err)
 			} else {
@@ -105,10 +105,10 @@ func main() {
 
 	slog.Info("Flags", "port", *portFlag, "-s", jsonSchemaFilename, "-t", *tokenFlag)
 
-	// Create a JSON Schema compiler
+	// Create a JSON Schema compiler.
 	compiler := jsonschema.NewCompiler()
 
-	// Compile JSON schema
+	// Compile JSON schema.
 	sch, err := compiler.Compile(jsonSchemaFilename)
 	if err != nil {
 		slog.Error("Failed to compile schema", "error", err)
@@ -119,15 +119,13 @@ func main() {
 	// This factory will be injected into the database layer, enabling decoupling.
 	indexFactory := NewSkipListIndexFactory(32)
 
-	// Create our root document which will hold all databases
+	// Create our root document which will hold all databases.
 	root := database.NewRootDocument(indexFactory)
 
-	// Inject all dependencies
+	// Inject all dependencies.
 	h := http_server.NewHandler(root, sch, auth)
 
-	// Create the HTTP handler with injected dependencies
-	// Note: You'll need to pass the indexFactory to http_server.New() if it creates
-	// database instances, or create the root document here and pass it to the handler
+	// Create the HTTP handler with injected dependencies.
 	handler := http_server.New(h)
 
 	port = *portFlag
