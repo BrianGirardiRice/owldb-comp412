@@ -28,7 +28,7 @@ type TestClient struct {
 // Helper function to create a test server
 func setupTestServer(t *testing.T) *httptest.Server {
 	store := auth.NewTokenStorage()
-	authSvc := auth.NewAuthService(store)
+	auth := auth.NewAuth(store)
 
 	// Load schema
 	compiler := jsonschema.NewCompiler()
@@ -39,7 +39,7 @@ func setupTestServer(t *testing.T) *httptest.Server {
 
 	indexFactory := NewSkipListIndexFactory(32)
 	root := database.NewRootDocument(indexFactory)
-	h := http_server.NewHandler(root, sch, authSvc)
+	h := http_server.NewHandler(root, sch, auth)
 	handler := http_server.New(h)
 
 	return httptest.NewServer(handler)

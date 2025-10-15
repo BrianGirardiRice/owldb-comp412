@@ -78,7 +78,7 @@ func Test_generateToken_LengthAndUniqueness(t *testing.T) {
 
 func Test_AuthService_Login_Success(t *testing.T) {
 	store := NewTokenStorage()
-	service := NewAuthService(store)
+	service := NewAuth(store)
 
 	body, _ := json.Marshal(map[string]string{"username": "test_user"})
 	req := httptest.NewRequest(http.MethodPost, "/auth", bytes.NewReader(body))
@@ -111,7 +111,7 @@ func Test_AuthService_Login_Success(t *testing.T) {
 
 func Test_AuthService_Login_InvalidPayload(t *testing.T) {
 	store := NewTokenStorage()
-	service := NewAuthService(store)
+	service := NewAuth(store)
 
 	req := httptest.NewRequest(http.MethodPost, "/auth", strings.NewReader("{bad json"))
 	w := httptest.NewRecorder()
@@ -125,7 +125,7 @@ func Test_AuthService_Login_InvalidPayload(t *testing.T) {
 
 func Test_AuthService_Login_MissingUsername(t *testing.T) {
 	store := NewTokenStorage()
-	service := NewAuthService(store)
+	service := NewAuth(store)
 
 	req := httptest.NewRequest(http.MethodPost, "/auth", bytes.NewReader([]byte(`{}`)))
 	w := httptest.NewRecorder()
@@ -139,7 +139,7 @@ func Test_AuthService_Login_MissingUsername(t *testing.T) {
 
 func Test_AuthService_Logout_Success(t *testing.T) {
 	store := NewTokenStorage()
-	service := NewAuthService(store)
+	service := NewAuth(store)
 
 	// Prepare token
 	token, _ := generateToken(32)
@@ -163,7 +163,7 @@ func Test_AuthService_Logout_Success(t *testing.T) {
 
 func Test_AuthService_Logout_InvalidHeader(t *testing.T) {
 	store := NewTokenStorage()
-	service := NewAuthService(store)
+	service := NewAuth(store)
 
 	req := httptest.NewRequest(http.MethodDelete, "/auth", nil)
 	req.Header.Set("Authorization", "BadHeader token")
@@ -178,7 +178,7 @@ func Test_AuthService_Logout_InvalidHeader(t *testing.T) {
 
 func Test_AuthService_Logout_MissingHeader(t *testing.T) {
 	store := NewTokenStorage()
-	service := NewAuthService(store)
+	service := NewAuth(store)
 
 	req := httptest.NewRequest(http.MethodDelete, "/auth", nil)
 	w := httptest.NewRecorder()
@@ -192,7 +192,7 @@ func Test_AuthService_Logout_MissingHeader(t *testing.T) {
 
 func Test_AuthService_ValidateToken(t *testing.T) {
 	store := NewTokenStorage()
-	service := NewAuthService(store)
+	service := NewAuth(store)
 
 	// Valid token
 	token, _ := generateToken(32)
@@ -237,7 +237,7 @@ func Test_generateToken_ZeroLength(t *testing.T) {
 
 func Test_AuthService_ValidateToken_NonExistent(t *testing.T) {
 	store := NewTokenStorage()
-	service := NewAuthService(store)
+	service := NewAuth(store)
 	if user, ok := service.ValidateToken("randomtoken"); ok || user != "" {
 		t.Errorf("expected validation to fail for non-existent token")
 	}
@@ -287,7 +287,7 @@ func (f *failingStore) Save(token, user string, expiry time.Time) error {
 
 // Then in test
 func Test_AuthService_Login_SaveError(t *testing.T) {
-	service := NewAuthService(&failingStore{})
+	service := NewAuth(&failingStore{})
 	body, _ := json.Marshal(map[string]string{"username": "test_user"})
 	req := httptest.NewRequest(http.MethodPost, "/auth", bytes.NewReader(body))
 	w := httptest.NewRecorder()
@@ -308,7 +308,7 @@ func (d *deleteFailStore) Delete(token string) (bool, error) {
 // Then in test
 func Test_AuthService_Logout_DeleteError(t *testing.T) {
 	store := &deleteFailStore{}
-	service := NewAuthService(store)
+	service := NewAuth(store)
 	req := httptest.NewRequest(http.MethodDelete, "/auth", nil)
 	req.Header.Set("Authorization", "Bearer sometoken")
 	w := httptest.NewRecorder()

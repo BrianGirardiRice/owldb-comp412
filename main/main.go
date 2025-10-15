@@ -56,7 +56,7 @@ func main() {
 	var jsonSchemaFilename string
 
 	store := auth.NewTokenStorage()
-	authSvc := auth.NewAuthService(store)
+	auth := auth.NewAuth(store)
 
 	portFlag := flag.Int("p", 3318, "Port to listen on (default 3318)")
 	flag.StringVar(&jsonSchemaFilename, "s", "", "JSON schema file name")
@@ -123,7 +123,7 @@ func main() {
 	root := database.NewRootDocument(indexFactory)
 
 	// Inject all dependencies
-	h := http_server.NewHandler(root, sch, authSvc)
+	h := http_server.NewHandler(root, sch, auth)
 
 	// Create the HTTP handler with injected dependencies
 	// Note: You'll need to pass the indexFactory to http_server.New() if it creates

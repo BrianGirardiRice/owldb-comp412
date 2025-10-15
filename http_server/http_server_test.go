@@ -55,7 +55,7 @@ func TestOptionsMiddlewareWithHttpServerNew(t *testing.T) {
 
 	// TODO: Are we allowed to import auth in test?
 	store := auth.NewTokenStorage()
-	authSvc := auth.NewAuthService(store)
+	auth := auth.NewAuth(store)
 
 	// Create the index factory
 	indexFactory := &SimpleMapIndexFactory{}
@@ -64,7 +64,7 @@ func TestOptionsMiddlewareWithHttpServerNew(t *testing.T) {
 	root := database.NewRootDocument(indexFactory)
 
 	// Inject all dependencies
-	h := NewHandler(root, sch, authSvc)
+	h := NewHandler(root, sch, auth)
 
 	// Create the top-level http.Handler from http_server.New(http_server.handler)
 	topHandler := New(h)
@@ -103,7 +103,7 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 	// Create a fresh database root and use the Handler directly for deterministic behavior
 	// TODO: Are we allowed to import auth in test?
 	store := auth.NewTokenStorage()
-	authSvc := auth.NewAuthService(store)
+	auth := auth.NewAuth(store)
 
 	// Create the index factory
 	indexFactory := &SimpleMapIndexFactory{}
@@ -112,7 +112,7 @@ func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
 	root := database.NewRootDocument(indexFactory)
 
 	// Inject all dependencies
-	h := NewHandler(root, schema, authSvc)
+	h := NewHandler(root, schema, auth)
 	user := "test_user"
 
 	// Create database: PUT /v1/mydb
@@ -206,7 +206,7 @@ func TestUploadDocument_ValidationFailure(t *testing.T) {
 
 	// TODO: Are we allowed to import auth in test?
 	store := auth.NewTokenStorage()
-	authSvc := auth.NewAuthService(store)
+	auth := auth.NewAuth(store)
 
 	// Create the index factory
 	indexFactory := &SimpleMapIndexFactory{}
@@ -215,7 +215,7 @@ func TestUploadDocument_ValidationFailure(t *testing.T) {
 	root := database.NewRootDocument(indexFactory)
 
 	// Inject all dependencies
-	h := NewHandler(root, schema1, authSvc)
+	h := NewHandler(root, schema1, auth)
 	user := "test_user"
 
 	// create db
