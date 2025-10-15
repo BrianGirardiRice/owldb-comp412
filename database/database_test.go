@@ -1413,14 +1413,29 @@ func TestEdgeCases(t *testing.T) {
 		db := root.createDatabaseCollection("testDB")
 		doc, _ := db.upsertDocument("doc1", []byte(`{}`), "user1")
 
-		coll1, _ := doc.insertCollectionIfNotExists("coll")
+		coll1, err := doc.insertCollectionIfNotExists("coll")
+		if err != nil {
+			t.Fatalf("Failed to create initial collection: %v", err)
+		}
 		coll1.upsertDocument("child", []byte(`{"version":1}`), "user1")
 
-		coll2, _ := doc.insertCollectionIfNotExists("coll")
+		// Attempting to insert a collection with the same name should fail
+		coll2, err := doc.insertCollectionIfNotExists("coll")
+		if err == nil {
+			t.Error("Expected error when inserting collection that already exists")
+		}
+		if coll2 != nil {
+			t.Error("Should not return a collection when insert fails")
+		}
 
-		docs, _ := coll2.listAllInCollection()
-		if len(docs) != 0 {
-			t.Error("new collection should be empty")
+		// Verify the original collection still exists with its data
+		existingColl, exists := doc.getChildCollectionByName("coll")
+		if !exists {
+			t.Fatal("Original collection should still exist")
+		}
+		docs, _ := existingColl.listAllInCollection()
+		if len(docs) != 1 {
+			t.Error("Original collection should still have its document")
 		}
 	})
 }
