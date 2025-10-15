@@ -26,7 +26,7 @@ type TestClient struct {
 }
 
 // Helper function to create a test server
-func setupTestServer(t *testing.T) (*httptest.Server, *auth.TokenStorage) {
+func setupTestServer(t *testing.T) *httptest.Server {
 	store := auth.NewTokenStorage()
 	authSvc := auth.NewAuthService(store)
 
@@ -42,7 +42,7 @@ func setupTestServer(t *testing.T) (*httptest.Server, *auth.TokenStorage) {
 	h := http_server.NewHandler(root, sch, authSvc)
 	handler := http_server.New(h)
 
-	return httptest.NewServer(handler), store
+	return httptest.NewServer(handler)
 }
 
 // Helper to create authenticated client
@@ -152,7 +152,7 @@ func (c *TestClient) deleteDocument(path string) error {
 
 // Test: Concurrent database creation
 func TestConcurrentDatabaseCreation(t *testing.T) {
-	server, _ := setupTestServer(t)
+	server := setupTestServer(t)
 	defer server.Close()
 
 	numClients := 10
@@ -182,7 +182,7 @@ func TestConcurrentDatabaseCreation(t *testing.T) {
 
 // Test: Concurrent document writes to same collection
 func TestConcurrentDocumentWrites(t *testing.T) {
-	server, _ := setupTestServer(t)
+	server := setupTestServer(t)
 	defer server.Close()
 
 	// Setup: Create database
@@ -226,7 +226,7 @@ func TestConcurrentDocumentWrites(t *testing.T) {
 
 // Test: Concurrent reads and writes
 func TestConcurrentReadsAndWrites(t *testing.T) {
-	server, _ := setupTestServer(t)
+	server := setupTestServer(t)
 	defer server.Close()
 
 	// Setup
@@ -317,7 +317,7 @@ func TestConcurrentReadsAndWrites(t *testing.T) {
 
 // Test: Concurrent document updates (same document)
 func TestConcurrentDocumentUpdates(t *testing.T) {
-	server, _ := setupTestServer(t)
+	server := setupTestServer(t)
 	defer server.Close()
 
 	// Setup
@@ -374,7 +374,7 @@ func TestConcurrentDocumentUpdates(t *testing.T) {
 
 // Test: Concurrent deletes
 func TestConcurrentDeletes(t *testing.T) {
-	server, _ := setupTestServer(t)
+	server := setupTestServer(t)
 	defer server.Close()
 
 	// Setup
@@ -426,7 +426,7 @@ func TestConcurrentDeletes(t *testing.T) {
 
 // Test: Token expiry and concurrent auth
 func TestConcurrentAuthentication(t *testing.T) {
-	server, _ := setupTestServer(t)
+	server := setupTestServer(t)
 	defer server.Close()
 
 	numClients := 20
@@ -479,7 +479,7 @@ func TestStressTestMixedOperations(t *testing.T) {
 		t.Skip("Skipping stress test in short mode")
 	}
 
-	server, _ := setupTestServer(t)
+	server := setupTestServer(t)
 	defer server.Close()
 
 	// Setup
@@ -566,7 +566,7 @@ func TestStressTestMixedOperations(t *testing.T) {
 
 // Test: Concurrent POST operations (random names)
 func TestConcurrentPostOperations(t *testing.T) {
-	server, _ := setupTestServer(t)
+	server := setupTestServer(t)
 	defer server.Close()
 
 	client := createClient(t, server, 0)

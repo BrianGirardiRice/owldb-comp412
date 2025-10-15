@@ -3,12 +3,12 @@ package auth
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-	"errors"
 )
 
 func Test_TokenStorage_SaveGetDelete(t *testing.T) {
@@ -62,7 +62,7 @@ func Test_TokenStorage_ExpiredCleanup(t *testing.T) {
 	}
 }
 
-func Test_GenerateToken_LengthAndUniqueness(t *testing.T) {
+func Test_generateToken_LengthAndUniqueness(t *testing.T) {
 	token1, err := generateToken(32)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -215,52 +215,52 @@ func Test_AuthService_ValidateToken(t *testing.T) {
 }
 
 func Test_TokenStorage_DeleteNonExistent(t *testing.T) {
-    store := NewTokenStorage()
-    deleted, err := store.Delete("nonexistent")
-    if err != nil {
-        t.Errorf("unexpected error: %v", err)
-    }
-    if deleted {
-        t.Errorf("expected false for deleting non-existent token")
-    }
+	store := NewTokenStorage()
+	deleted, err := store.Delete("nonexistent")
+	if err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if deleted {
+		t.Errorf("expected false for deleting non-existent token")
+	}
 }
 
-func Test_GenerateToken_ZeroLength(t *testing.T) {
-    token, err := GenerateToken(0)
-    if err != nil {
-        t.Fatalf("unexpected error: %v", err)
-    }
-    if len(token) == 0 {
-        t.Errorf("expected non-empty token even with zero length input")
-    }
+func Test_generateToken_ZeroLength(t *testing.T) {
+	token, err := generateToken(0)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(token) == 0 {
+		t.Errorf("expected non-empty token even with zero length input")
+	}
 }
 
 func Test_AuthService_ValidateToken_NonExistent(t *testing.T) {
-    store := NewTokenStorage()
-    service := NewAuthService(store)
-    if user, ok := service.ValidateToken("randomtoken"); ok || user != "" {
-        t.Errorf("expected validation to fail for non-existent token")
-    }
+	store := NewTokenStorage()
+	service := NewAuthService(store)
+	if user, ok := service.ValidateToken("randomtoken"); ok || user != "" {
+		t.Errorf("expected validation to fail for non-existent token")
+	}
 }
 
 func Test_TokenStorage_ManualJanitorCleanup(t *testing.T) {
-    store := NewTokenStorage()
-    expired := time.Now().Add(-time.Hour)
-    valid := time.Now().Add(time.Hour)
-    store.Save("expired_token", "user", expired)
-    store.Save("valid_token", "user", valid)
+	store := NewTokenStorage()
+	expired := time.Now().Add(-time.Hour)
+	valid := time.Now().Add(time.Hour)
+	store.Save("expired_token", "user", expired)
+	store.Save("valid_token", "user", valid)
 
-    // Manually invoke GC logic if exposed or wait for goroutine
-    store.GC(time.Now())
+	// Manually invoke GC logic if exposed or wait for goroutine
+	store.GC(time.Now())
 
-    _, okExpired, _ := store.Get("expired_token")
-    _, okValid, _ := store.Get("valid_token")
-    if okExpired {
-        t.Errorf("Janitor did not remove expired token")
-    }
-    if !okValid {
-        t.Errorf("Janitor incorrectly removed non-expired token")
-    }
+	_, okExpired, _ := store.Get("expired_token")
+	_, okValid, _ := store.Get("valid_token")
+	if okExpired {
+		t.Errorf("Janitor did not remove expired token")
+	}
+	if !okValid {
+		t.Errorf("Janitor incorrectly removed non-expired token")
+	}
 }
 
 // func Test_TokenStorage_EmptyToken(t *testing.T) {
@@ -277,41 +277,43 @@ func Test_TokenStorage_ManualJanitorCleanup(t *testing.T) {
 //     // Add expectation depending on your intended behavior
 // }
 
-
 type failingStore struct {
-    TokenStore // embed the interface for nil methods
+	tokenStore // embed the interface for nil methods
 }
+
 func (f *failingStore) Save(token, user string, expiry time.Time) error {
-    return errors.New("fail-save")
+	return errors.New("fail-save")
 }
+
 // Then in test
 func Test_AuthService_Login_SaveError(t *testing.T) {
-    service := NewAuthService(&failingStore{})
-    body, _ := json.Marshal(map[string]string{"username": "test_user"})
-    req := httptest.NewRequest(http.MethodPost, "/auth", bytes.NewReader(body))
-    w := httptest.NewRecorder()
-    service.Login(w, req)
-    if w.Result().StatusCode != http.StatusInternalServerError {
-        t.Errorf("should get 500 if store.Save fails")
-    }
+	service := NewAuthService(&failingStore{})
+	body, _ := json.Marshal(map[string]string{"username": "test_user"})
+	req := httptest.NewRequest(http.MethodPost, "/auth", bytes.NewReader(body))
+	w := httptest.NewRecorder()
+	service.Login(w, req)
+	if w.Result().StatusCode != http.StatusInternalServerError {
+		t.Errorf("should get 500 if store.Save fails")
+	}
 }
-
 
 type deleteFailStore struct {
-    TokenStore
+	tokenStore
 }
+
 func (d *deleteFailStore) Delete(token string) (bool, error) {
-    return false, errors.New("fail-delete")
+	return false, errors.New("fail-delete")
 }
+
 // Then in test
 func Test_AuthService_Logout_DeleteError(t *testing.T) {
-    store := &deleteFailStore{}
-    service := NewAuthService(store)
-    req := httptest.NewRequest(http.MethodDelete, "/auth", nil)
-    req.Header.Set("Authorization", "Bearer sometoken")
-    w := httptest.NewRecorder()
-    service.Logout(w, req)
-    if w.Result().StatusCode != http.StatusUnauthorized {
-        t.Errorf("should get 401 if store.Delete fails")
-    }
+	store := &deleteFailStore{}
+	service := NewAuthService(store)
+	req := httptest.NewRequest(http.MethodDelete, "/auth", nil)
+	req.Header.Set("Authorization", "Bearer sometoken")
+	w := httptest.NewRecorder()
+	service.Logout(w, req)
+	if w.Result().StatusCode != http.StatusUnauthorized {
+		t.Errorf("should get 401 if store.Delete fails")
+	}
 }

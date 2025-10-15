@@ -61,7 +61,7 @@ func (rd *rootDocument) createDatabaseCollection(name string) *Collection {
 	})
 	// Our callback doesn't return — the below code will never run
 	if err != nil {
-		slog.Error("CreateDatabaseCollection", "error", err)
+		slog.Error("createDatabaseCollection", "error", err)
 		return nil
 	}
 	return newC
@@ -85,15 +85,15 @@ type Meta struct {
 	lastModifiedAt int64
 }
 
-// marshalJSON converts the Meta struct into JSON with exported field names.
+// MarshalJSON converts the Meta struct into JSON with exported field names.
 // This is necessary because Meta's fields are unexported and cannot be directly
 // marshalled by the encoding/json package.
 //
-// Called by marshalJSON run on a document object as a helper function.
+// Called by MarshalJSON run on a document object as a helper function.
 //
 // Returns a list of bytes representing the JSON encoded metadata, or a non-nil
 // error if marshalling fails.
-func (m Meta) marshalJSON() ([]byte, error) {
+func (m Meta) MarshalJSON() ([]byte, error) {
 	// Create a struct that has public fields solely for the sake of marshalling
 	type exportMeta struct {
 		CreatedBy      string `json:"createdBy"`
@@ -161,16 +161,16 @@ func (d *Document) getPath() string {
 	return d.path
 }
 
-// marshalJSON serializes the document into JSON format, including path, data, and
+// MarshalJSON serializes the document into JSON format, including path, data, and
 // metadata.
 //
 // Returns a list of bytes representing the JSON encoded document, or a non-nil
 // error if sterlization fails at any stage.
-func (d *Document) marshalJSON() ([]byte, error) {
+func (d *Document) MarshalJSON() ([]byte, error) {
 	d.mtx.RLock()
 	defer d.mtx.RUnlock()
 
-	metaBytes, err := d.meta.marshalJSON()
+	metaBytes, err := d.meta.MarshalJSON()
 	if err != nil {
 		return nil, err
 	}

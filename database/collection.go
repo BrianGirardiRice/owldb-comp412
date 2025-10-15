@@ -95,7 +95,7 @@ func (c *Collection) upsertDocument(name string, doc []byte, user string) (d *Do
 	})
 	if err != nil {
 		// in this simple flow, we don't expect errors from callback.
-		slog.Error("UpsertDocument: Error upserting document", "error", err)
+		slog.Error("upsertDocument: Error upserting document", "error", err)
 		return nil, false
 	}
 	return d, replaced

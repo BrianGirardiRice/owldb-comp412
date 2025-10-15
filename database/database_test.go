@@ -51,7 +51,7 @@ func TestRootDocument(t *testing.T) {
 	t.Run("Create and Get Database", func(t *testing.T) {
 		db := root.createDatabaseCollection(dbName)
 		if db == nil {
-			t.Fatal("CreateDatabaseCollection() returned nil")
+			t.Fatal("createDatabaseCollection() returned nil")
 		}
 
 		gotDb, exists := root.getChildCollectionByName(dbName)
@@ -99,7 +99,7 @@ func TestCollection(t *testing.T) {
 			t.Error("replaced should be false for a new document")
 		}
 		if doc == nil {
-			t.Fatal("UpsertDocument returned a nil document")
+			t.Fatal("upsertDocument returned a nil document")
 		}
 		if doc.getPath() != "/doc1" {
 			t.Errorf("incorrect document path, got %s", doc.getPath())
@@ -158,7 +158,7 @@ func TestCollection(t *testing.T) {
 	})
 
 	t.Run("Get Path", func(t *testing.T) {
-		path := db.GetPath()
+		path := db.getPath()
 		if path != "" {
 			t.Errorf("expected empty path for root collection, got %s", path)
 		}
@@ -194,7 +194,7 @@ func TestDocument(t *testing.T) {
 
 	t.Run("Nested Collections", func(t *testing.T) {
 		subCollectionName := "sub"
-		// TODO: insertCollectionIfNotExists? or CreateChildCollection?
+		// TODO: insertCollectionIfNotExists? or insertCollectionIfNotExists?
 		subC, err := doc.insertCollectionIfNotExists(subCollectionName)
 		if err != nil {
 			t.Fatal("insertCollectionIfNotExists failed")
@@ -259,7 +259,7 @@ func TestDocument(t *testing.T) {
 	})
 
 	t.Run("Delete non-existent Collection", func(t *testing.T) {
-		deleted, err := doc.DeleteCollection("nonExistent")
+		deleted, err := doc.deleteCollection("nonExistent")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -273,14 +273,14 @@ func TestDocument(t *testing.T) {
 func TestTraversal(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	root := NewRootDocument(indexFactory)
-	db := root.CreateDatabaseCollection("testDB")
+	db := root.createDatabaseCollection("testDB")
 
-	doc1, _ := db.UpsertDocument("doc1", []byte(`{"data":"value"}`), "user1")
-	coll1 := doc1.CreateChildCollection("coll1")
-	doc2, _ := coll1.UpsertDocument("doc2", []byte(`{"nested":"data"}`), "user2")
+	doc1, _ := db.upsertDocument("doc1", []byte(`{"data":"value"}`), "user1")
+	coll1, _ := doc1.insertCollectionIfNotExists("coll1")
+	doc2, _ := coll1.upsertDocument("doc2", []byte(`{"nested":"data"}`), "user2")
 
 	t.Run("Traverse to Collection", func(t *testing.T) {
-		result, err := TraversePath(db, []string{})
+		result, err := traversePath(db, []string{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -290,7 +290,7 @@ func TestTraversal(t *testing.T) {
 	})
 
 	t.Run("Traverse to Document", func(t *testing.T) {
-		result, err := TraversePath(db, []string{"doc1"})
+		result, err := traversePath(db, []string{"doc1"})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -300,7 +300,7 @@ func TestTraversal(t *testing.T) {
 	})
 
 	t.Run("Traverse to Nested Collection", func(t *testing.T) {
-		result, err := TraversePath(db, []string{"doc1", "coll1"})
+		result, err := traversePath(db, []string{"doc1", "coll1"})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -310,7 +310,7 @@ func TestTraversal(t *testing.T) {
 	})
 
 	t.Run("Traverse to Nested Document", func(t *testing.T) {
-		result, err := TraversePath(db, []string{"doc1", "coll1", "doc2"})
+		result, err := traversePath(db, []string{"doc1", "coll1", "doc2"})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -320,7 +320,7 @@ func TestTraversal(t *testing.T) {
 	})
 
 	t.Run("Traverse Invalid Document Path", func(t *testing.T) {
-		_, err := TraversePath(db, []string{"nonExistent"})
+		_, err := traversePath(db, []string{"nonExistent"})
 		if err == nil {
 			t.Fatal("expected error for non-existent document")
 		}
@@ -330,7 +330,7 @@ func TestTraversal(t *testing.T) {
 	})
 
 	t.Run("Traverse Invalid Collection Path", func(t *testing.T) {
-		_, err := TraversePath(db, []string{"doc1", "nonExistent"})
+		_, err := traversePath(db, []string{"doc1", "nonExistent"})
 		if err == nil {
 			t.Fatal("expected error for non-existent collection")
 		}
@@ -344,8 +344,8 @@ func TestTraversal(t *testing.T) {
 func TestHTTPGet(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	root := NewRootDocument(indexFactory)
-	db := root.CreateDatabaseCollection("testDB")
-	db.UpsertDocument("doc1", []byte(`{"key":"value"}`), "user1")
+	db := root.createDatabaseCollection("testDB")
+	db.upsertDocument("doc1", []byte(`{"key":"value"}`), "user1")
 
 	t.Run("Get Database Not Found", func(t *testing.T) {
 		req := httptest.NewRequest("GET", "/v1/nonExistent", nil)
@@ -415,7 +415,7 @@ func TestHTTPPut(t *testing.T) {
 
 	t.Run("Create Database Already Exists", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		root.CreateDatabaseCollection("existingDB")
+		root.createDatabaseCollection("existingDB")
 		req := httptest.NewRequest("PUT", "/v1/existingDB", nil)
 		w := httptest.NewRecorder()
 		root.Put(w, req, "user1", nil)
@@ -427,7 +427,7 @@ func TestHTTPPut(t *testing.T) {
 
 	t.Run("Put Document Success", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		root.CreateDatabaseCollection("testDB")
+		root.createDatabaseCollection("testDB")
 		body := bytes.NewBuffer([]byte(`{"test":"data"}`))
 		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
 		w := httptest.NewRecorder()
@@ -440,8 +440,8 @@ func TestHTTPPut(t *testing.T) {
 
 	t.Run("Put Document Replace Existing", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		db := root.CreateDatabaseCollection("testDB")
-		db.UpsertDocument("doc1", []byte(`{"old":"data"}`), "user1")
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"old":"data"}`), "user1")
 
 		body := bytes.NewBuffer([]byte(`{"new":"data"}`))
 		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
@@ -455,8 +455,8 @@ func TestHTTPPut(t *testing.T) {
 
 	t.Run("Put Document NoOverwrite Mode", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		db := root.CreateDatabaseCollection("testDB")
-		db.UpsertDocument("doc1", []byte(`{"existing":"data"}`), "user1")
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"existing":"data"}`), "user1")
 
 		body := bytes.NewBuffer([]byte(`{"new":"data"}`))
 		req := httptest.NewRequest("PUT", "/v1/testDB/doc1?mode=nooverwrite", body)
@@ -470,8 +470,8 @@ func TestHTTPPut(t *testing.T) {
 
 	t.Run("Put Collection Success", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		db := root.CreateDatabaseCollection("testDB")
-		db.UpsertDocument("doc1", []byte(`{}`), "user1")
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{}`), "user1")
 
 		req := httptest.NewRequest("PUT", "/v1/testDB/doc1/coll1", nil)
 		w := httptest.NewRecorder()
@@ -484,9 +484,9 @@ func TestHTTPPut(t *testing.T) {
 
 	t.Run("Put Collection Already Exists", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		db := root.CreateDatabaseCollection("testDB")
-		doc, _ := db.UpsertDocument("doc1", []byte(`{}`), "user1")
-		doc.CreateChildCollection("coll1")
+		db := root.createDatabaseCollection("testDB")
+		doc, _ := db.upsertDocument("doc1", []byte(`{}`), "user1")
+		_, _ = doc.insertCollectionIfNotExists("coll1")
 
 		req := httptest.NewRequest("PUT", "/v1/testDB/doc1/coll1", nil)
 		w := httptest.NewRecorder()
@@ -499,7 +499,7 @@ func TestHTTPPut(t *testing.T) {
 
 	t.Run("Put Invalid JSON", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		root.CreateDatabaseCollection("testDB")
+		root.createDatabaseCollection("testDB")
 		body := bytes.NewBuffer([]byte(`{invalid json}`))
 		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
 		w := httptest.NewRecorder()
@@ -540,7 +540,7 @@ func TestHTTPPost(t *testing.T) {
 
 	t.Run("Post Document Success", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		root.CreateDatabaseCollection("testDB")
+		root.createDatabaseCollection("testDB")
 		body := bytes.NewBuffer([]byte(`{"test":"data"}`))
 		req := httptest.NewRequest("POST", "/v1/testDB", body)
 		w := httptest.NewRecorder()
@@ -571,8 +571,8 @@ func TestHTTPPost(t *testing.T) {
 
 	t.Run("Post to Document Instead of Collection", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		db := root.CreateDatabaseCollection("testDB")
-		db.UpsertDocument("doc1", []byte(`{}`), "user1")
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{}`), "user1")
 
 		body := bytes.NewBuffer([]byte(`{"test":"data"}`))
 		req := httptest.NewRequest("POST", "/v1/testDB/doc1", body)
@@ -603,7 +603,7 @@ func TestHTTPDelete(t *testing.T) {
 
 	t.Run("Delete Database Success", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		root.CreateDatabaseCollection("testDB")
+		root.createDatabaseCollection("testDB")
 		req := httptest.NewRequest("DELETE", "/v1/testDB", nil)
 		w := httptest.NewRecorder()
 		root.Delete(w, req, "user1")
@@ -626,8 +626,8 @@ func TestHTTPDelete(t *testing.T) {
 
 	t.Run("Delete Document Success", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		db := root.CreateDatabaseCollection("testDB")
-		db.UpsertDocument("doc1", []byte(`{}`), "user1")
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{}`), "user1")
 
 		req := httptest.NewRequest("DELETE", "/v1/testDB/doc1", nil)
 		w := httptest.NewRecorder()
@@ -640,7 +640,7 @@ func TestHTTPDelete(t *testing.T) {
 
 	t.Run("Delete Document Not Found", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		root.CreateDatabaseCollection("testDB")
+		root.createDatabaseCollection("testDB")
 
 		req := httptest.NewRequest("DELETE", "/v1/testDB/nonExistent", nil)
 		w := httptest.NewRecorder()
@@ -653,9 +653,9 @@ func TestHTTPDelete(t *testing.T) {
 
 	t.Run("Delete Collection Success", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		db := root.CreateDatabaseCollection("testDB")
-		doc, _ := db.UpsertDocument("doc1", []byte(`{}`), "user1")
-		doc.CreateChildCollection("coll1")
+		db := root.createDatabaseCollection("testDB")
+		doc, _ := db.upsertDocument("doc1", []byte(`{}`), "user1")
+		doc.insertCollectionIfNotExists("coll1")
 
 		req := httptest.NewRequest("DELETE", "/v1/testDB/doc1/coll1", nil)
 		w := httptest.NewRecorder()
@@ -668,8 +668,8 @@ func TestHTTPDelete(t *testing.T) {
 
 	t.Run("Delete Collection Not Found", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		db := root.CreateDatabaseCollection("testDB")
-		db.UpsertDocument("doc1", []byte(`{}`), "user1")
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{}`), "user1")
 
 		req := httptest.NewRequest("DELETE", "/v1/testDB/doc1/nonExistent", nil)
 		w := httptest.NewRecorder()
@@ -693,7 +693,7 @@ func TestHTTPDelete(t *testing.T) {
 
 	t.Run("Delete Parent Path Not Found", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		root.CreateDatabaseCollection("testDB")
+		root.createDatabaseCollection("testDB")
 
 		req := httptest.NewRequest("DELETE", "/v1/testDB/nonExistent/doc1", nil)
 		w := httptest.NewRecorder()
@@ -708,7 +708,7 @@ func TestHTTPDelete(t *testing.T) {
 // TestGenerateToken covers random token generation
 func TestGenerateToken(t *testing.T) {
 	t.Run("Generate Token Default Size", func(t *testing.T) {
-		token, err := GenerateToken(32)
+		token, err := generateToken(32)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -718,7 +718,7 @@ func TestGenerateToken(t *testing.T) {
 	})
 
 	t.Run("Generate Token Zero Size", func(t *testing.T) {
-		token, err := GenerateToken(0)
+		token, err := generateToken(0)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -728,7 +728,7 @@ func TestGenerateToken(t *testing.T) {
 	})
 
 	t.Run("Generate Token Negative Size", func(t *testing.T) {
-		token, err := GenerateToken(-1)
+		token, err := generateToken(-1)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -738,8 +738,8 @@ func TestGenerateToken(t *testing.T) {
 	})
 
 	t.Run("Generate Unique Tokens", func(t *testing.T) {
-		token1, _ := GenerateToken(32)
-		token2, _ := GenerateToken(32)
+		token1, _ := generateToken(32)
+		token2, _ := generateToken(32)
 		if token1 == token2 {
 			t.Error("generated tokens should be unique")
 		}
@@ -790,7 +790,7 @@ func TestBroadcastFunctions(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 
 	t.Run("BroadcastUpdate", func(t *testing.T) {
-		doc := NewDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
+		doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
 
 		ch := make(chan sseEvent, 10)
 		subscribersMtx.Lock()
@@ -971,7 +971,7 @@ func TestSubscribeHandler(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 
 	t.Run("Subscribe to Document", func(t *testing.T) {
-		doc := NewDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
+		doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
 
 		req := httptest.NewRequest("GET", "/v1/testDB/doc1?mode=subscribe", nil)
 		w := httptest.NewRecorder()
@@ -1035,8 +1035,8 @@ func TestSubscribeHandler(t *testing.T) {
 func TestHTTPGetWithSubscribe(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	root := NewRootDocument(indexFactory)
-	db := root.CreateDatabaseCollection("testDB")
-	db.UpsertDocument("doc1", []byte(`{"key":"value"}`), "user1")
+	db := root.createDatabaseCollection("testDB")
+	db.upsertDocument("doc1", []byte(`{"key":"value"}`), "user1")
 
 	t.Run("Get with Subscribe Mode", func(t *testing.T) {
 		req := httptest.NewRequest("GET", "/v1/testDB/doc1?mode=subscribe", nil)
@@ -1071,20 +1071,20 @@ func TestHTTPGetWithSubscribe(t *testing.T) {
 func TestComplexNestedOperations(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	root := NewRootDocument(indexFactory)
-	db := root.CreateDatabaseCollection("testDB")
+	db := root.createDatabaseCollection("testDB")
 
 	t.Run("Create Deeply Nested Structure", func(t *testing.T) {
-		doc1, _ := db.UpsertDocument("doc1", []byte(`{}`), "user1")
-		coll1 := doc1.CreateChildCollection("coll1")
-		doc2, _ := coll1.UpsertDocument("doc2", []byte(`{}`), "user1")
-		coll2 := doc2.CreateChildCollection("coll2")
-		doc3, _ := coll2.UpsertDocument("doc3", []byte(`{"deep":"value"}`), "user1")
+		doc1, _ := db.upsertDocument("doc1", []byte(`{}`), "user1")
+		coll1, _ := doc1.insertCollectionIfNotExists("coll1")
+		doc2, _ := coll1.upsertDocument("doc2", []byte(`{}`), "user1")
+		coll2, _ := doc2.insertCollectionIfNotExists("coll2")
+		doc3, _ := coll2.upsertDocument("doc3", []byte(`{"deep":"value"}`), "user1")
 
-		if doc3.GetPath() != "/doc1/coll1/doc2/coll2/doc3" {
-			t.Errorf("incorrect deeply nested path: %s", doc3.GetPath())
+		if doc3.getPath() != "/doc1/coll1/doc2/coll2/doc3" {
+			t.Errorf("incorrect deeply nested path: %s", doc3.getPath())
 		}
 
-		result, err := TraversePath(db, []string{"doc1", "coll1", "doc2", "coll2", "doc3"})
+		result, err := traversePath(db, []string{"doc1", "coll1", "doc2", "coll2", "doc3"})
 		if err != nil {
 			t.Fatalf("traversal failed: %v", err)
 		}
@@ -1094,8 +1094,8 @@ func TestComplexNestedOperations(t *testing.T) {
 	})
 
 	t.Run("HTTP PUT Deeply Nested", func(t *testing.T) {
-		doc1, _ := db.UpsertDocument("docA", []byte(`{}`), "user1")
-		coll1 := doc1.CreateChildCollection("collA")
+		doc1, _ := db.upsertDocument("docA", []byte(`{}`), "user1")
+		coll1, _ := doc1.insertCollectionIfNotExists("collA")
 
 		body := bytes.NewBuffer([]byte(`{"nested":"data"}`))
 		req := httptest.NewRequest("PUT", "/v1/testDB/docA/collA/docB", body)
@@ -1106,7 +1106,7 @@ func TestComplexNestedOperations(t *testing.T) {
 			t.Errorf("expected 201, got %d", w.Code)
 		}
 
-		docB, exists := coll1.GetChildByName("docB")
+		docB, exists := coll1.getChildByName("docB")
 		if !exists {
 			t.Error("deeply nested document was not created")
 		}
@@ -1130,16 +1130,16 @@ func TestComplexNestedOperations(t *testing.T) {
 func TestConcurrentAccess(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	root := NewRootDocument(indexFactory)
-	db := root.CreateDatabaseCollection("testDB")
+	db := root.createDatabaseCollection("testDB")
 
 	t.Run("Concurrent Document Updates", func(t *testing.T) {
-		doc, _ := db.UpsertDocument("concurrent", []byte(`{"count":0}`), "user1")
+		doc, _ := db.upsertDocument("concurrent", []byte(`{"count":0}`), "user1")
 
 		done := make(chan bool)
 		for i := 0; i < 10; i++ {
 			go func(n int) {
 				content := []byte(fmt.Sprintf(`{"count":%d}`, n))
-				doc.UpdateContent(content, fmt.Sprintf("user%d", n))
+				doc.updateContent(content, fmt.Sprintf("user%d", n))
 				done <- true
 			}(i)
 		}
@@ -1160,7 +1160,7 @@ func TestConcurrentAccess(t *testing.T) {
 			go func(n int) {
 				name := fmt.Sprintf("doc%d", n)
 				content := []byte(fmt.Sprintf(`{"id":%d}`, n))
-				db.UpsertDocument(name, content, "user1")
+				db.upsertDocument(name, content, "user1")
 				done <- true
 			}(i)
 		}
@@ -1169,7 +1169,7 @@ func TestConcurrentAccess(t *testing.T) {
 			<-done
 		}
 
-		docs, err := db.ListAllInCollection()
+		docs, err := db.listAllInCollection()
 		if err != nil {
 			t.Fatalf("ListAllInCollection failed: %v", err)
 		}
@@ -1184,12 +1184,12 @@ func TestEdgeCases(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 
 	t.Run("Empty Document Content", func(t *testing.T) {
-		doc := NewDocument("/empty", []byte{}, "user1", indexFactory)
+		doc := newDocument("/empty", []byte{}, "user1", indexFactory)
 		if len(doc.doc) != 0 {
 			t.Error("expected empty document content")
 		}
 
-		replaced := doc.UpdateContent([]byte(`{"new":"content"}`), "user2")
+		replaced := doc.updateContent([]byte(`{"new":"content"}`), "user2")
 		if replaced {
 			t.Error("should not report replaced for empty initial content")
 		}
@@ -1197,15 +1197,15 @@ func TestEdgeCases(t *testing.T) {
 
 	t.Run("Very Long Path", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		db := root.CreateDatabaseCollection("db")
+		db := root.createDatabaseCollection("db")
 
 		current := interface{}(db)
 		for i := 0; i < 10; i++ {
 			if coll, ok := current.(*Collection); ok {
-				doc, _ := coll.UpsertDocument(fmt.Sprintf("doc%d", i), []byte(`{}`), "user1")
+				doc, _ := coll.upsertDocument(fmt.Sprintf("doc%d", i), []byte(`{}`), "user1")
 				current = doc
 			} else if doc, ok := current.(*Document); ok {
-				coll := doc.CreateChildCollection(fmt.Sprintf("coll%d", i))
+				coll, _ := doc.insertCollectionIfNotExists(fmt.Sprintf("coll%d", i))
 				current = coll
 			}
 		}
@@ -1217,7 +1217,7 @@ func TestEdgeCases(t *testing.T) {
 
 	t.Run("Special Characters in Names", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		db := root.CreateDatabaseCollection("testDB")
+		db := root.createDatabaseCollection("testDB")
 
 		specialNames := []string{
 			"doc-with-dashes",
@@ -1227,7 +1227,7 @@ func TestEdgeCases(t *testing.T) {
 		}
 
 		for _, name := range specialNames {
-			doc, replaced := db.UpsertDocument(name, []byte(`{}`), "user1")
+			doc, replaced := db.upsertDocument(name, []byte(`{}`), "user1")
 			if replaced {
 				t.Errorf("should not replace for new document: %s", name)
 			}
@@ -1239,15 +1239,15 @@ func TestEdgeCases(t *testing.T) {
 
 	t.Run("Overwrite Collection with Same Name", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		db := root.CreateDatabaseCollection("testDB")
-		doc, _ := db.UpsertDocument("doc1", []byte(`{}`), "user1")
+		db := root.createDatabaseCollection("testDB")
+		doc, _ := db.upsertDocument("doc1", []byte(`{}`), "user1")
 
-		coll1 := doc.CreateChildCollection("coll")
-		coll1.UpsertDocument("child", []byte(`{"version":1}`), "user1")
+		coll1, _ := doc.insertCollectionIfNotExists("coll")
+		coll1.upsertDocument("child", []byte(`{"version":1}`), "user1")
 
-		coll2 := doc.CreateChildCollection("coll")
+		coll2, _ := doc.insertCollectionIfNotExists("coll")
 
-		docs, _ := coll2.ListAllInCollection()
+		docs, _ := coll2.listAllInCollection()
 		if len(docs) != 0 {
 			t.Error("new collection should be empty")
 		}
@@ -1258,7 +1258,7 @@ func TestEdgeCases(t *testing.T) {
 func TestHTTPResponseHeaders(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	root := NewRootDocument(indexFactory)
-	root.CreateDatabaseCollection("testDB")
+	root.createDatabaseCollection("testDB")
 
 	t.Run("CORS Headers on GET", func(t *testing.T) {
 		req := httptest.NewRequest("GET", "/v1/testDB", nil)

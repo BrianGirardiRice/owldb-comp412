@@ -55,7 +55,7 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 
 	file, err := traversePath(db, parts[2:])
 	if err != nil {
-		slog.Error("TraversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
+		slog.Error("traversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
 	}
@@ -164,7 +164,7 @@ func (rd *rootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 	}
 	parent, err := traversePath(db, pathPartsToParent)
 	if err != nil {
-		slog.Error("TraversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
+		slog.Error("traversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
 	}
@@ -279,7 +279,7 @@ func (rd *rootDocument) putPath(w http.ResponseWriter, r *http.Request, username
 	pathPartsToParent := parts[2 : path_len-1]
 	parent, err := traversePath(db, pathPartsToParent)
 	if err != nil {
-		slog.Error("TraversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
+		slog.Error("traversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
 	}
@@ -353,10 +353,9 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			http.Error(w, "Internal error.", http.StatusInternalServerError)
 		}
 
-		fullDocPath := "/" + databaseName + document.GetPath()
+		fullDocPath := "/" + databaseName + document.getPath()
 		slog.Info("Broadcasting document update", "path", fullDocPath)
 		BroadcastUpdate(fullDocPath, document)
-
 
 	} else if isDocument {
 		// Parent is a Document. Uploading collection.
@@ -375,7 +374,7 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			http.Error(w, "Internal error.", http.StatusInternalServerError)
 		}
 
-		fullDocPath := "/" + databaseName + document.GetPath()
+		fullDocPath := "/" + databaseName + document.getPath()
 		slog.Info("Broadcasting document update", "path", fullDocPath)
 		BroadcastUpdate(fullDocPath, document)
 
@@ -479,7 +478,7 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 	parent, err := traversePath(db, parentPathParts)
 	if err != nil {
 		parentPath := strings.Join(parentPathParts, "/")
-		slog.Error("TraversePath failed", "requested_path", parentPath, "error", err)
+		slog.Error("traversePath failed", "requested_path", parentPath, "error", err)
 		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
 		return
 	}
@@ -542,7 +541,7 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 		// Check if collection exists before trying to delete
 		_, exists := document.getChildCollectionByName(childName)
 		if !exists {
-			slog.Warn("DeleteCollection: collection not found", "collection", childName)
+			slog.Warn("deleteCollection: collection not found", "collection", childName)
 			http.Error(w, "Collection not found: "+childName, http.StatusNotFound)
 			return
 		}
@@ -568,12 +567,12 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 		BroadcastCollectionDelete(fullCollPath)
 		deleted, err := document.deleteCollection(childName)
 		if err != nil {
-			slog.Error("DeleteCollection: internal error", "error", err, "collection", childName)
+			slog.Error("deleteCollection: internal error", "error", err, "collection", childName)
 			http.Error(w, "Internal error: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		if !deleted {
-			slog.Warn("DeleteCollection: collection not found after check", "collection", childName)
+			slog.Warn("deleteCollection: collection not found after check", "collection", childName)
 			http.Error(w, "Collection not found: "+childName, http.StatusNotFound)
 			return
 		}
