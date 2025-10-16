@@ -1,7 +1,3 @@
-// Package auth implements user authentication for the OwlDB server.
-//
-// It defines an AuthService that provides login, logout, and token validation
-// endpoints. Tokens are stored and managed through an injected TokenStore.
 package auth
 
 import (

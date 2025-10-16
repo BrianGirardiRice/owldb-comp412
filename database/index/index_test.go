@@ -1,8 +1,3 @@
-// Package index implements a concurrent skip list for ordered key-value storage.
-// It supports fast insert, lookup, update, delete, and range queries on any key type.
-//
-// The skip list provides lock-free reads and uses fine-grained locking for writes
-// to handle concurrent access efficiently.
 package index
 
 import (

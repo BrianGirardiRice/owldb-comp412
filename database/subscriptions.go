@@ -1,9 +1,3 @@
-// Package database implements Server-Sent Events (SSE) for OwlDB.
-//
-// It provides mechanisms to manage real-time subscriptions for documents and collections,
-// allowing clients to receive live updates and deletions through persistent HTTP connections.
-// Subscriptions are tied to specific resource instances, so recreated resources with the
-// same name will not trigger events for existing subscriptions.
 package database
 
 import (

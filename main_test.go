@@ -17,15 +17,17 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// testClient represents a concurrent client
-type testClient struct {
+// TestClient represents a simulated concurrent client interacting with the test server.
+// It stores a user token, userID, and a reference to the httptest.Server.
+type TestClient struct {
 	token  string
 	userID int
 	server *httptest.Server
 	t      *testing.T
 }
 
-// Helper function to create a test server
+// setupTestServer initializes a test HTTP server with authentication, schema
+// validation, and an in-memory database. Returns the httptest.Server instance.
 func setupTestServer(t *testing.T) *httptest.Server {
 	store := auth.NewTokenStorage()
 	auth := auth.NewAuth(store)
@@ -45,8 +47,14 @@ func setupTestServer(t *testing.T) *httptest.Server {
 	return httptest.NewServer(handler)
 }
 
-// Helper to create authenticated client
-func createClient(t *testing.T, server *httptest.Server, userID int) *testClient {
+// createClient is a helper function called by other tests to create an
+// authenticated client
+//
+// It logs in as a given userID and retrieves a token via /auth endpoint for
+// subsequent requests.
+
+// Returns an authenticated TestClient.
+func createClient(t *testing.T, server *httptest.Server, userID int) *TestClient {
 	username := fmt.Sprintf("user%d", userID)
 
 	// Login to get token
@@ -73,8 +81,13 @@ func createClient(t *testing.T, server *httptest.Server, userID int) *testClient
 	}
 }
 
-// Helper methods for TestClient
-func (c *testClient) makeRequest(method, path string, body []byte) (*http.Response, error) {
+// makeRequest is a helper method for TestClient
+//
+// It performs an HTTP request using the TestClient's token. It sets Authorization
+// and Content-Type headers automatically.
+//
+// Returns the HTTP response or error.
+func (c *TestClient) makeRequest(method, path string, body []byte) (*http.Response, error) {
 	var bodyReader io.Reader
 	if body != nil {
 		bodyReader = bytes.NewReader(body)
@@ -91,7 +104,10 @@ func (c *testClient) makeRequest(method, path string, body []byte) (*http.Respon
 	return http.DefaultClient.Do(req)
 }
 
-func (c *testClient) createDatabase(dbName string) error {
+// createDatabase sends a PUT request to create a database.
+//
+// Returns an error if the operation fails (unexpected status code).
+func (c *TestClient) createDatabase(dbName string) error {
 	resp, err := c.makeRequest("PUT", "/v1/"+dbName, nil)
 	if err != nil {
 		return err
@@ -104,7 +120,11 @@ func (c *testClient) createDatabase(dbName string) error {
 	return nil
 }
 
-func (c *testClient) putDocument(path string, doc map[string]interface{}) error {
+// putDocument sends a PUT request to store a document at a given path.
+// It accepts a map representing the JSON document.
+//
+// Returns an error if the request fails or receives an unexpected status code.
+func (c *TestClient) putDocument(path string, doc map[string]interface{}) error {
 	body, _ := json.Marshal(doc)
 	resp, err := c.makeRequest("PUT", path, body)
 	if err != nil {
@@ -119,7 +139,10 @@ func (c *testClient) putDocument(path string, doc map[string]interface{}) error 
 	return nil
 }
 
-func (c *testClient) getDocument(path string) (map[string]interface{}, error) {
+// getDocument fetches a document from the given path via GET request.
+//
+// Returns the document as a map or an error if not found or decoding fails.
+func (c *TestClient) getDocument(path string) (map[string]interface{}, error) {
 	resp, err := c.makeRequest("GET", path, nil)
 	if err != nil {
 		return nil, err
@@ -137,7 +160,10 @@ func (c *testClient) getDocument(path string) (map[string]interface{}, error) {
 	return result, nil
 }
 
-func (c *testClient) deleteDocument(path string) error {
+// deleteDocument sends a DELETE request to remove a document.
+//
+// Returns an error if the request fails or receives an unexpected status code.
+func (c *TestClient) deleteDocument(path string) error {
 	resp, err := c.makeRequest("DELETE", path, nil)
 	if err != nil {
 		return err
@@ -150,7 +176,10 @@ func (c *testClient) deleteDocument(path string) error {
 	return nil
 }
 
-// Test: Concurrent database creation
+// TestConcurrentDatabaseCreation verifies that multiple clients can create
+// databases concurrently without conflicts.
+//
+// Reports errors if any client fails to create a database.
 func TestConcurrentDatabaseCreation(t *testing.T) {
 	server := setupTestServer(t)
 	defer server.Close()
@@ -180,7 +209,8 @@ func TestConcurrentDatabaseCreation(t *testing.T) {
 	}
 }
 
-// Test: Concurrent document writes to same collection
+// TestConcurrentDocumentWrites verifies concurrent writes from multiple clients
+// to the same database. Each client writes multiple documents.
 func TestConcurrentDocumentWrites(t *testing.T) {
 	server := setupTestServer(t)
 	defer server.Close()
@@ -224,7 +254,9 @@ func TestConcurrentDocumentWrites(t *testing.T) {
 	}
 }
 
-// Test: Concurrent reads and writes
+// TestConcurrentReadsAndWrites runs concurrent readers and writers on the same
+// database for a short duration, checking for errors and ensuring reads and writes
+// succeed concurrently.
 func TestConcurrentReadsAndWrites(t *testing.T) {
 	server := setupTestServer(t)
 	defer server.Close()
@@ -315,7 +347,8 @@ func TestConcurrentReadsAndWrites(t *testing.T) {
 	}
 }
 
-// Test: Concurrent document updates (same document)
+// TestConcurrentDocumentUpdates tests multiple clients updating the same document
+// concurrently. Verifies that the final document exists and is non-nil.
 func TestConcurrentDocumentUpdates(t *testing.T) {
 	server := setupTestServer(t)
 	defer server.Close()
@@ -372,7 +405,8 @@ func TestConcurrentDocumentUpdates(t *testing.T) {
 	}
 }
 
-// Test: Concurrent deletes
+// TestConcurrentDeletes tests concurrent deletion of documents by multiple clients.
+// Confirms that all documents are successfully deleted.
 func TestConcurrentDeletes(t *testing.T) {
 	server := setupTestServer(t)
 	defer server.Close()
@@ -424,7 +458,8 @@ func TestConcurrentDeletes(t *testing.T) {
 	}
 }
 
-// Test: Token expiry and concurrent auth
+// TestConcurrentAuthentication tests concurrent login, token usage, and logout.
+// Ensures tokens are invalidated after logout and cannot be reused.
 func TestConcurrentAuthentication(t *testing.T) {
 	server := setupTestServer(t)
 	defer server.Close()
@@ -473,7 +508,9 @@ func TestConcurrentAuthentication(t *testing.T) {
 	}
 }
 
-// Test: Stress test with mixed operations
+// TestStressTestMixedOperations runs a stress test with multiple clients performing
+// mixed operations (writes, reads, deletes) for a fixed duration. It Logs operation
+// counts and checks that a sufficient number of writes occurred.
 func TestStressTestMixedOperations(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping stress test in short mode")
@@ -564,7 +601,9 @@ func TestStressTestMixedOperations(t *testing.T) {
 	}
 }
 
-// Test: Concurrent POST operations (random names)
+// TestConcurrentPostOperations tests concurrent POST requests with automatic URI
+// creation. Ensures all generated URIs are unique and verifies expected count of
+// created documents.
 func TestConcurrentPostOperations(t *testing.T) {
 	server := setupTestServer(t)
 	defer server.Close()
