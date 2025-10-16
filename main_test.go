@@ -32,7 +32,7 @@ func setupTestServer(t *testing.T) *httptest.Server {
 
 	// Load schema
 	compiler := jsonschema.NewCompiler()
-	sch, err := compiler.Compile("../test_files/schemas/schema1.json")
+	sch, err := compiler.Compile("test_files/schemas/schema1.json")
 	if err != nil {
 		t.Fatalf("Failed to compile schema: %v", err)
 	}
