@@ -10,6 +10,7 @@
 
 # OwlDB binary
 owldb-p1group*
+owldb
 
 # Test binary, built with `go test -c`
 *.test
