@@ -1,3 +1,7 @@
+// Package auth implements user authentication for the OwlDB server.
+//
+// It defines an Auth object that provides login, logout, and token validation
+// endpoints. Tokens are stored and managed through an injected tokenStore.
 package auth
 
 import (
@@ -11,6 +15,8 @@ import (
 	"time"
 )
 
+// Test_TokenStorage_SaveGetDelete verifies that TokenStorage correctly saves,
+// retrieves, and deletes tokens, and rejects duplicate saves.
 func Test_TokenStorage_SaveGetDelete(t *testing.T) {
 	store := NewTokenStorage()
 	token := "test_token"
@@ -49,6 +55,8 @@ func Test_TokenStorage_SaveGetDelete(t *testing.T) {
 	}
 }
 
+// Test_TokenStorage_ExpiredCleanup ensures expired tokens are removed
+// by the janitor goroutine.
 func Test_TokenStorage_ExpiredCleanup(t *testing.T) {
 	store := NewTokenStorage()
 	token := "expired"
@@ -62,6 +70,8 @@ func Test_TokenStorage_ExpiredCleanup(t *testing.T) {
 	}
 }
 
+// Test_generateToken_LengthAndUniqueness checks that generated tokens are unique
+// and non-empty for 32-length inputs.
 func Test_generateToken_LengthAndUniqueness(t *testing.T) {
 	token1, err := generateToken(32)
 	if err != nil {
@@ -76,6 +86,8 @@ func Test_generateToken_LengthAndUniqueness(t *testing.T) {
 	}
 }
 
+// Test_AuthService_Login_Success verifies successful login behavior,
+// including proper JSON response and token persistence in the store.
 func Test_AuthService_Login_Success(t *testing.T) {
 	store := NewTokenStorage()
 	service := NewAuth(store)
@@ -109,6 +121,8 @@ func Test_AuthService_Login_Success(t *testing.T) {
 	}
 }
 
+// Test_AuthService_Login_InvalidPayload ensures invalid JSON requests
+// to the login endpoint return HTTP 400.
 func Test_AuthService_Login_InvalidPayload(t *testing.T) {
 	store := NewTokenStorage()
 	service := NewAuth(store)
@@ -123,6 +137,8 @@ func Test_AuthService_Login_InvalidPayload(t *testing.T) {
 	}
 }
 
+// Test_AuthService_Login_MissingUsername ensures login fails with HTTP 400
+// when no username is provided.
 func Test_AuthService_Login_MissingUsername(t *testing.T) {
 	store := NewTokenStorage()
 	service := NewAuth(store)
@@ -137,6 +153,8 @@ func Test_AuthService_Login_MissingUsername(t *testing.T) {
 	}
 }
 
+// Test_AuthService_Logout_Success checks that logout correctly deletes tokens
+// and returns HTTP 204 (No Content).
 func Test_AuthService_Logout_Success(t *testing.T) {
 	store := NewTokenStorage()
 	service := NewAuth(store)
@@ -161,6 +179,8 @@ func Test_AuthService_Logout_Success(t *testing.T) {
 	}
 }
 
+// Test_AuthService_Logout_InvalidHeader ensures logout requests with a malformed
+// Authorization header return HTTP 401 (Unauthorized).
 func Test_AuthService_Logout_InvalidHeader(t *testing.T) {
 	store := NewTokenStorage()
 	service := NewAuth(store)
@@ -176,6 +196,8 @@ func Test_AuthService_Logout_InvalidHeader(t *testing.T) {
 	}
 }
 
+// Test_AuthService_Logout_MissingHeader ensures logout requests with no
+// Authorization header return HTTP 401 (Unauthorized).
 func Test_AuthService_Logout_MissingHeader(t *testing.T) {
 	store := NewTokenStorage()
 	service := NewAuth(store)
@@ -190,6 +212,8 @@ func Test_AuthService_Logout_MissingHeader(t *testing.T) {
 	}
 }
 
+// Test_AuthService_ValidateToken verifies token validation behavior for
+// valid, expired, and invalid tokens.
 func Test_AuthService_ValidateToken(t *testing.T) {
 	store := NewTokenStorage()
 	service := NewAuth(store)
@@ -214,6 +238,8 @@ func Test_AuthService_ValidateToken(t *testing.T) {
 	}
 }
 
+// Test_TokenStorage_DeleteNonExistent checks that deleting a non-existent token
+// returns (false, nil) without error.
 func Test_TokenStorage_DeleteNonExistent(t *testing.T) {
 	store := NewTokenStorage()
 	deleted, err := store.Delete("nonexistent")
@@ -225,6 +251,8 @@ func Test_TokenStorage_DeleteNonExistent(t *testing.T) {
 	}
 }
 
+// Test_generateToken_ZeroLength ensures generateToken returns a valid,
+// non-empty token even when given length 0.
 func Test_generateToken_ZeroLength(t *testing.T) {
 	token, err := generateToken(0)
 	if err != nil {
@@ -235,6 +263,8 @@ func Test_generateToken_ZeroLength(t *testing.T) {
 	}
 }
 
+// Test_AuthService_ValidateToken_NonExistent verifies ValidateToken correctly
+// rejects unknown tokens.
 func Test_AuthService_ValidateToken_NonExistent(t *testing.T) {
 	store := NewTokenStorage()
 	service := NewAuth(store)
@@ -243,6 +273,8 @@ func Test_AuthService_ValidateToken_NonExistent(t *testing.T) {
 	}
 }
 
+// Test_TokenStorage_ManualJanitorCleanup manually triggers token garbage
+// collection and ensures expired tokens are removed but valid ones remain.
 func Test_TokenStorage_ManualJanitorCleanup(t *testing.T) {
 	store := NewTokenStorage()
 	expired := time.Now().Add(-time.Hour)
@@ -263,29 +295,20 @@ func Test_TokenStorage_ManualJanitorCleanup(t *testing.T) {
 	}
 }
 
-// func Test_TokenStorage_EmptyToken(t *testing.T) {
-//     store := NewTokenStorage()
-//     _, ok, _ := store.Get("")
-//     if ok {
-//         t.Errorf("should not find token for empty key")
-//     }
-//     err := store.Save("", "user", time.Now().Add(time.Hour))
-//     if err != nil {
-//         t.Errorf("should allow saving with empty token key unless forbidden by spec")
-//     }
-//     ok, _ := store.Delete("")
-//     // Add expectation depending on your intended behavior
-// }
-
+// failingStore simulates a tokenStore that fails on Save.
+// Used to test error handling in AuthService.Login.
 type failingStore struct {
 	tokenStore // embed the interface for nil methods
 }
 
+// Save simulates a failing Save operation for testing purposes.
+// It always returns a non-nil error to verify that the AuthService correctly
 func (f *failingStore) Save(token, user string, expiry time.Time) error {
 	return errors.New("fail-save")
 }
 
-// Then in test
+// Test_AuthService_Login_SaveError ensures AuthService.Login returns HTTP 500
+// if saving a token to the store fails.
 func Test_AuthService_Login_SaveError(t *testing.T) {
 	service := NewAuth(&failingStore{})
 	body, _ := json.Marshal(map[string]string{"username": "test_user"})
@@ -297,15 +320,20 @@ func Test_AuthService_Login_SaveError(t *testing.T) {
 	}
 }
 
+// deleteFailStore simulates a tokenStore that fails on Delete.
+// Used to test error handling in AuthService.Logout.
 type deleteFailStore struct {
 	tokenStore
 }
 
+// Delete simulates a failing Delete operation for testing purposes.
+// It always returns false and a non-nil error to ensure the AuthService
 func (d *deleteFailStore) Delete(token string) (bool, error) {
 	return false, errors.New("fail-delete")
 }
 
-// Then in test
+// Test_AuthService_Logout_DeleteError ensures AuthService.Logout returns
+// HTTP 401 if the token deletion operation fails.
 func Test_AuthService_Logout_DeleteError(t *testing.T) {
 	store := &deleteFailStore{}
 	service := NewAuth(store)

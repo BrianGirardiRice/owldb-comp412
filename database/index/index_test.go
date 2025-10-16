@@ -1,3 +1,8 @@
+// Package index implements a concurrent skip list for ordered key-value storage.
+// It supports fast insert, lookup, update, delete, and range queries on any key type.
+//
+// The skip list provides lock-free reads and uses fine-grained locking for writes
+// to handle concurrent access efficiently.
 package index
 
 import (
@@ -13,7 +18,8 @@ import (
 	"time"
 )
 
-// DBIndex defines the common interface for all index implementations
+// DBIndex defines the common interface for index implementations used in tests.
+// It supports Upsert, Remove, Find, and Query operations.
 type DBIndex[K comparable, V any] interface {
 	Upsert(key K, onUpsert func(key K, currValue V, exists bool) (newValue V, err error)) (bool, error)
 	Remove(key K, onRemove func(key K, currValue V) error) (V, bool, error)
@@ -24,7 +30,8 @@ type DBIndex[K comparable, V any] interface {
 // IndexFactory creates a new index instance for testing
 type IndexFactory[K comparable, V any] func() DBIndex[K, V]
 
-// TestAllIndexImplementations runs all tests against both index implementations
+// TestAllIndexImplementations runs the full suite of tests on all registered
+// index implementations (SimpleMapIndex and SkipListIndex).
 func TestAllIndexImplementations(t *testing.T) {
 	factories := map[string]IndexFactory[string, int]{
 		"simpleMapIndex": func() DBIndex[string, int] {
@@ -42,7 +49,9 @@ func TestAllIndexImplementations(t *testing.T) {
 	}
 }
 
-// runAllTests runs all test suites for a given index factory
+// runAllTests executes all individual test suites for a given index factory.
+// Includes basic operations, upsert/remove edge cases, find/query tests,
+// and several concurrency scenarios.
 func runAllTests(t *testing.T, factory IndexFactory[string, int]) {
 	t.Run("BasicOperations", func(t *testing.T) {
 		testBasicOperations(t, factory)
@@ -76,7 +85,7 @@ func runAllTests(t *testing.T, factory IndexFactory[string, int]) {
 	})
 }
 
-// testBasicOperations tests basic insert, find, and remove operations
+// testBasicOperations verifies simple insert, find, update, and remove operations.
 func testBasicOperations(t *testing.T, factory IndexFactory[string, int]) {
 	idx := factory()
 
@@ -130,7 +139,8 @@ func testBasicOperations(t *testing.T, factory IndexFactory[string, int]) {
 	}
 }
 
-// testUpsertScenarios tests various upsert edge cases
+// testUpsertScenarios covers edge cases for Upsert, including inserting new keys,
+// updating existing keys, callback errors, and repeated upserts on the same key.
 func testUpsertScenarios(t *testing.T, factory IndexFactory[string, int]) {
 	t.Run("insert new key", func(t *testing.T) {
 		idx := factory()
@@ -211,7 +221,9 @@ func testUpsertScenarios(t *testing.T, factory IndexFactory[string, int]) {
 	})
 }
 
-// testRemoveScenarios tests various remove edge cases
+// testRemoveScenarios covers edge cases for Remove, including deleting existing
+// and non-existing keys, callback usage and errors, and repeated removal of the
+// same key.
 func testRemoveScenarios(t *testing.T, factory IndexFactory[string, int]) {
 	t.Run("remove existing key", func(t *testing.T) {
 		idx := factory()
@@ -297,7 +309,8 @@ func testRemoveScenarios(t *testing.T, factory IndexFactory[string, int]) {
 	})
 }
 
-// testFindScenarios tests find operations
+// testFindScenarios verifies that Find returns correct results for existing and
+// non-existing keys, including behavior on empty indexes.
 func testFindScenarios(t *testing.T, factory IndexFactory[string, int]) {
 	t.Run("find existing keys", func(t *testing.T) {
 		idx := factory()
@@ -345,7 +358,9 @@ func testFindScenarios(t *testing.T, factory IndexFactory[string, int]) {
 	})
 }
 
-// testQueryScenarios tests range query operations
+// testQueryScenarios verifies range queries (Query), including full ranges,
+// partial ranges, single-element queries, empty indexes, context cancellation,
+// and proper iteration behavior.
 func testQueryScenarios(t *testing.T, factory IndexFactory[string, int]) {
 	// Create index factory that works with int keys for range queries
 	intFactory := func() DBIndex[int, string] {
@@ -477,7 +492,8 @@ func testQueryScenarios(t *testing.T, factory IndexFactory[string, int]) {
 	})
 }
 
-// testConcurrencyBasic tests basic concurrent operations
+// testConcurrencyBasic tests independent concurrent operations on different key
+// sets with multiple goroutines performing Upsert, Find, and Remove.
 func testConcurrencyBasic(t *testing.T, factory IndexFactory[string, int]) {
 	idx := factory()
 	const numGoroutines = 100
@@ -532,7 +548,9 @@ func testConcurrencyBasic(t *testing.T, factory IndexFactory[string, int]) {
 	wg.Wait()
 }
 
-// testConcurrencyMixed tests mixed read/write operations
+// testConcurrencyMixed tests simultaneous readers and writers under moderate
+// contention. Readers and writers operate continuously for a fixed duration with
+// multiple goroutines.
 func testConcurrencyMixed(t *testing.T, factory IndexFactory[string, int]) {
 	idx := factory()
 	const duration = 2 * time.Second
@@ -598,7 +616,9 @@ func testConcurrencyMixed(t *testing.T, factory IndexFactory[string, int]) {
 	t.Logf("Performed %d operations in %v", totalOps, duration)
 }
 
-// testConcurrencyHeavyContention tests heavy contention on same keys
+// testConcurrencyHeavyContention tests high contention where many goroutines
+// compete for a small set of keys with frequent Upsert, Find, and occasional
+// Remove operations.
 func testConcurrencyHeavyContention(t *testing.T, factory IndexFactory[string, int]) {
 	idx := factory()
 	const numGoroutines = 50
@@ -646,7 +666,9 @@ func testConcurrencyHeavyContention(t *testing.T, factory IndexFactory[string, i
 	}
 }
 
-// testConcurrencyUpsertDelete tests concurrent upsert and delete on same keys
+// testConcurrencyUpsertDelete tests concurrent Upsert and Remove operations on
+// the same keys with multiple goroutines, ensuring index consistency and
+// correctness under mixed operations.
 func testConcurrencyUpsertDelete(t *testing.T, factory IndexFactory[string, int]) {
 	idx := factory()
 	const numKeys = 100
@@ -719,7 +741,11 @@ func testConcurrencyUpsertDelete(t *testing.T, factory IndexFactory[string, int]
 	t.Logf("Final keys in index: %d", count)
 }
 
-// testConcurrencyStressTest is a comprehensive stress test
+// testConcurrencyStressTest is a full stress test with multiple goroutines
+// performing inserts, updates, removes, finds, and range queries simultaneously
+// on a shared key space.
+//
+// This test is skipped in short mode.
 func testConcurrencyStressTest(t *testing.T, factory IndexFactory[string, int]) {
 	if testing.Short() {
 		t.Skip("skipping stress test in short mode")
@@ -910,7 +936,8 @@ func testConcurrencyStressTest(t *testing.T, factory IndexFactory[string, int]) 
 	}
 }
 
-// TestSkipListSpecific contains tests specific to skip list behavior
+// TestSkipListSpecific contains tests specific to SkipListIndex behavior,
+// such as handling of varying max levels and concurrent removals during iteration.
 func TestSkipListSpecific(t *testing.T) {
 	t.Run("MaxLevelBehavior", func(t *testing.T) {
 		// Test with different max levels

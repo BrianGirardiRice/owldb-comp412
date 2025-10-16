@@ -1,3 +1,8 @@
+// Package index implements a concurrent skip list for ordered key-value storage.
+// It supports fast insert, lookup, update, delete, and range queries on any key type.
+//
+// The skip list provides lock-free reads and uses fine-grained locking for writes
+// to handle concurrent access efficiently.
 package index
 
 import (
@@ -9,7 +14,12 @@ import (
 	"sync/atomic"
 )
 
-// node represents a node in the skip list
+// node represents an individual element in the skip list.
+//
+// Each node holds a key-value pair, its highest level (topLevel), and atomic
+// pointers to the next node at each level. The "marked" and "fullyLinked" flags
+// control concurrent insert/remove visibility. "marked" indicates logical
+// deletion, while `fullyLinked` marks completion of insertion across all levels.
 type node[K cmp.Ordered, V any] struct {
 	mtx         sync.Mutex                   // Lock for insert/remove operations
 	key         K                            // Generic, orderable key
@@ -20,7 +30,10 @@ type node[K cmp.Ordered, V any] struct {
 	next        []atomic.Pointer[node[K, V]] // Next pointers for each level
 }
 
-// SkipListIndex is a concurrent skip list implementation
+// SkipListIndex is a concurrent skip list supporting generic comparable
+// keys and arbitrary values.
+// It's multi-level structure to achieve expected O(log n) time complexity for
+// inserts, lookups, and removals. Timestamp tracks updates for consistent reads.
 type SkipListIndex[K cmp.Ordered, V any] struct {
 	head      *node[K, V]   // Pointer to head
 	tail      *node[K, V]   // Pointer to tail
@@ -28,7 +41,10 @@ type SkipListIndex[K cmp.Ordered, V any] struct {
 	timestamp atomic.Uint64 // For range query linearizability
 }
 
-// NewSkipListIndex constructs a new SkipListIndex
+// NewSkipListIndex creates a skip list with a given maximum level.
+//
+// Returns a fully linked empty list with head and tail nodes connected at all
+// levels.
 func NewSkipListIndex[K cmp.Ordered, V any](maxLevel int) *SkipListIndex[K, V] {
 	head := &node[K, V]{
 		topLevel: maxLevel,
@@ -55,7 +71,13 @@ func NewSkipListIndex[K cmp.Ordered, V any](maxLevel int) *SkipListIndex[K, V] {
 	}
 }
 
-// randomLevel generates a random level for a new node (geometric distribution)
+// randomLevel is a helper called by Upsert to determine the height of a new node.
+//
+// It generates a random level for a new node using a geometric
+// distribution. This level is between 0 and the skip list's maxLevel. Higher levels
+// are exponentially less likely, helping keep the skip list balanced.
+//
+// Returns the generated level as an integer.
 func (s *SkipListIndex[K, V]) randomLevel() int {
 	level := 0
 	for level < s.maxLevel && rand.Intn(2) == 0 {
@@ -64,7 +86,13 @@ func (s *SkipListIndex[K, V]) randomLevel() int {
 	return level
 }
 
-// Upsert inserts or updates a key in the index
+// Upsert inserts a new key or updates an existing key.
+//
+// The onUpsert callback receives the key, the current value (zero if new), and
+// a boolean indicating whether the key exists. It must return the value to store.
+//
+// Returns true if the operation succeeded, or false with an error if the callback
+// failed.
 func (s *SkipListIndex[K, V]) Upsert(key K, onUpsert func(key K, currValue V, exists bool) (newValue V, err error)) (bool, error) {
 	topLevel := s.randomLevel()
 
@@ -185,7 +213,12 @@ func (s *SkipListIndex[K, V]) Upsert(key K, onUpsert func(key K, currValue V, ex
 	}
 }
 
-// Remove removes a key from the index
+// Remove deletes a key from the skip list if present.
+//
+// The optional onRemove callback is called with the current value before deletion.
+//
+// Returns the removed value (zero if not found), true if deletion succeeded,
+// and any error from the callback.
 func (s *SkipListIndex[K, V]) Remove(key K, onRemove func(key K, currValue V) error) (V, bool, error) {
 	var victim *node[K, V]
 	isMarked := false
@@ -296,8 +329,16 @@ func (s *SkipListIndex[K, V]) Remove(key K, onRemove func(key K, currValue V) er
 	}
 }
 
-// find is a helper that locates the predecessors and successors at all levels for a given key
-// Returns: foundLevel (-1 if not found), predecessors array, successors array
+// find locates the position of a key in the skip list.
+//
+// This is a low-level helper used internally by Upsert, Remove, and Find. It
+// provides all the pointers needed to safely insert or delete nodes.
+// It is NOT safe for lock-free concurrent writes on its own.
+//
+// It returns three things:
+//   - foundLevel: the highest level where the key exists, or -1 if not found
+//   - preds: slice of predecessor nodes at each level
+//   - succs: slice of successor nodes at each level
 func (s *SkipListIndex[K, V]) find(key K) (int, []*node[K, V], []*node[K, V]) {
 	preds := make([]*node[K, V], s.maxLevel+1)
 	succs := make([]*node[K, V], s.maxLevel+1)
@@ -326,7 +367,11 @@ func (s *SkipListIndex[K, V]) find(key K) (int, []*node[K, V], []*node[K, V]) {
 	return foundLevel, preds, succs
 }
 
-// Find finds a key in the index (lock-free read)
+// Find looks up a key in the skip list. This is a lock-free, as it does not
+// modify any pointers or values.
+//
+// Returns the value and true if the key exists, is fully linked, and not marked
+// for deletion; otherwise returns the zero value and false.
 func (s *SkipListIndex[K, V]) Find(key K) (V, bool) {
 	levelFound, _, succs := s.find(key)
 
@@ -341,7 +386,13 @@ func (s *SkipListIndex[K, V]) Find(key K) (V, bool) {
 	return found.value, found.fullyLinked.Load() && !found.marked.Load()
 }
 
-// Query performs a range query on the index [start, end] inclusive
+// Query performs a consistent range query over keys in [start, end].
+//
+// It returns an iterator (iter.Seq2) over key-value pairs in the inclusive
+// range [start, end]. The function retries internally until a consistent snapshot
+// is obtained.
+//
+// If the context is canceled, Query returns ctx.Err().
 func (s *SkipListIndex[K, V]) Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error) {
 	// Use timestamp-based approach for linearizability
 	for {
@@ -427,10 +478,11 @@ func (s *SkipListIndex[K, V]) Query(ctx context.Context, start K, end K) (iter.S
 	}
 }
 
-// Helper
-// unlockUniquePreds unlocks only the unique node pointers in preds[0..highestLocked]
-// This prevents double-unlocking when the same node appears at multiple levels
-// since Go does not have re-entrant locks
+// unlockUniquePreds is called as a helper by the Upsert and Remove functions.
+//
+// It unlocks only the unique node pointers in preds[0..highestLocked]. This
+// prevents double-unlocking when the same node appears at multiple levels since
+// Go does not have re-entrant lock.
 func unlockUniquePreds[K cmp.Ordered, V any](preds []*node[K, V], highestLocked int) {
 	seen := make(map[*node[K, V]]bool)
 	for level := highestLocked; level >= 0; level-- {
