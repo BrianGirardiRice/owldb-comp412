@@ -79,7 +79,7 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 			"url_path", path,
 			"parts", parts)
 
-		SubscribeHandler(w, r, file, subscriptionPath, isDocument, isCollection, document, collection)
+		rd.subscriptions.SubscribeHandler(w, r, file, subscriptionPath, isDocument, isCollection, document, collection)
 		return
 	}
 
@@ -267,12 +267,16 @@ func (rd *rootDocument) createDatabase(w http.ResponseWriter, r *http.Request, u
 	}
 
 	rd.createDatabaseCollection(databaseName)
+	slog.Info("Writing location header for database creation")
+	uri := "/v1/" + databaseName
+	w.Header().Set("Location", uri)
 
-	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName})
+	response, err := json.Marshal(map[string]string{"uri": uri})
 	if err != nil {
 		slog.Error("JSON marshaling failed", "database", databaseName, "error", err)
 		http.Error(w, "Internal error.", http.StatusInternalServerError)
 	}
+
 	w.WriteHeader(http.StatusCreated)
 	w.Write(response)
 }
@@ -369,7 +373,12 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 		// }
 
 		document, replaced := collection.upsertDocument(fileName, bytes, username)
-		response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + document.getPath()})
+		slog.Info("Setting Location header")
+		fullDocPath := "/" + databaseName + document.getPath()
+		uri := "/v1" + fullDocPath
+		w.Header().Set("Location", uri)
+
+		response, err := json.Marshal(map[string]string{"uri": uri})
 		if replaced {
 			w.WriteHeader(http.StatusOK)
 		} else {
@@ -381,9 +390,9 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			http.Error(w, "Internal error.", http.StatusInternalServerError)
 		}
 
-		fullDocPath := "/" + databaseName + document.getPath()
+		
 		slog.Info("Broadcasting document update", "path", fullDocPath)
-		BroadcastUpdate(fullDocPath, document, collection)
+		rd.subscriptions.BroadcastUpdate(fullDocPath, document, collection)
 
 	} else if isDocument {
 		// Parent is a Document. Uploading collection.
@@ -394,7 +403,12 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			http.Error(w, "Collection already exists at this path.", http.StatusBadRequest)
 			return
 		}
-		response, err2 := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + collection.getPath()})
+
+		slog.Info("Setting Location header")
+		uri := "/v1/" + databaseName + collection.getPath()
+		w.Header().Set("Location", uri)
+
+		response, err2 := json.Marshal(map[string]string{"uri": uri})
 		w.WriteHeader(http.StatusCreated)
 		w.Write(response)
 		if err2 != nil {
@@ -509,7 +523,7 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 	// Broadcast the update
 	fullDocPath := "/" + databaseName + updatedDoc.getPath()
 	slog.Info("Broadcasting document update after patch", "path", fullDocPath)
-	BroadcastUpdate(fullDocPath, updatedDoc, parentCollection)
+	rd.subscriptions.BroadcastUpdate(fullDocPath, updatedDoc, parentCollection)
 }
 
 // patchDocument applies a set of patch operations to a document atomically using
@@ -718,19 +732,19 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 			"childName", childName)
 
 		// Check if there are any subscribers before broadcasting
-		subscribersMtx.Lock()
-		subCount := len(docSubscribers[fullDocPath])
+		rd.subscriptions.subscribersMtx.Lock()
+		subCount := len(rd.subscriptions.docSubscribers[fullDocPath])
 		collectionPath := getParentPath(fullDocPath)
-		collSubCount := len(collectionSubscribers[collectionPath])
+		collSubCount := len(rd.subscriptions.collectionSubscribers[collectionPath])
 		slog.Info("Subscriber counts before delete",
 			"docPath", fullDocPath,
 			"docSubs", subCount,
 			"collectionPath", collectionPath,
 			"collectionSubs", collSubCount)
-		subscribersMtx.Unlock()
+		rd.subscriptions.subscribersMtx.Unlock()
 
 		// Broadcast before deleting
-		BroadcastDelete(fullDocPath, collection)
+		rd.subscriptions.BroadcastDelete(fullDocPath, collection)
 
 		deleted, err := collection.deleteDocument(childName)
 		if err != nil {
@@ -765,16 +779,16 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 			"childName", childName)
 
 		// Check if there are any subscribers before broadcasting
-		subscribersMtx.Lock()
-		subCount := len(collectionSubscribers[fullCollPath])
+		rd.subscriptions.subscribersMtx.Lock()
+		subCount := len(rd.subscriptions.collectionSubscribers[fullCollPath])
 		slog.Info("Subscriber counts before delete",
 			"collectionPath", fullCollPath,
 			"collectionSubs", subCount)
-		subscribersMtx.Unlock()
+		rd.subscriptions.subscribersMtx.Unlock()
 
 		// IMPORTANT: Broadcast BEFORE deleting so subscribers receive the event
 		// Pass the actual collection instance for instance tracking
-		BroadcastCollectionDelete(fullCollPath, coll)
+		rd.subscriptions.BroadcastCollectionDelete(fullCollPath, coll)
 		deleted, err := document.deleteCollection(childName)
 		if err != nil {
 			slog.Error("deleteCollection: internal error", "error", err, "collection", childName)
