@@ -261,12 +261,16 @@ func (rd *rootDocument) createDatabase(w http.ResponseWriter, r *http.Request, u
 	}
 
 	rd.createDatabaseCollection(databaseName)
+	slog.Info("Writing location header for database creation")
+	uri := "/v1/" + databaseName
+	w.Header().Set("Location", uri)
 
-	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName})
+	response, err := json.Marshal(map[string]string{"uri": uri})
 	if err != nil {
 		slog.Error("JSON marshaling failed", "database", databaseName, "error", err)
 		http.Error(w, "Internal error.", http.StatusInternalServerError)
 	}
+
 	w.WriteHeader(http.StatusCreated)
 	w.Write(response)
 }
@@ -363,7 +367,12 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 		// }
 
 		document, replaced := collection.upsertDocument(fileName, bytes, username)
-		response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + document.getPath()})
+		slog.Info("Setting Location header")
+		fullDocPath := "/" + databaseName + document.getPath()
+		uri := "/v1" + fullDocPath
+		w.Header().Set("Location", uri)
+
+		response, err := json.Marshal(map[string]string{"uri": uri})
 		if replaced {
 			w.WriteHeader(http.StatusOK)
 		} else {
@@ -375,9 +384,7 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			http.Error(w, "Internal error.", http.StatusInternalServerError)
 		}
 
-		fullDocPath := "/" + databaseName + document.getPath()
-		uri := "/v1" + fullDocPath
-		w.Header().Set("Location", uri)
+		
 		slog.Info("Broadcasting document update", "path", fullDocPath)
 		rd.subscriptions.BroadcastUpdate(fullDocPath, document, collection)
 
@@ -391,10 +398,11 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			return
 		}
 
+		slog.Info("Setting Location header")
 		uri := "/v1/" + databaseName + collection.getPath()
 		w.Header().Set("Location", uri)
 
-		response, err2 := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + collection.getPath()})
+		response, err2 := json.Marshal(map[string]string{"uri": uri})
 		w.WriteHeader(http.StatusCreated)
 		w.Write(response)
 		if err2 != nil {
