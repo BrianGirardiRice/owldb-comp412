@@ -34,8 +34,8 @@ func Test_TokenStorage_SaveGetDelete(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("expected token to exist, got ok=%v err=%v", ok, err)
 	}
-	if tok.User != user {
-		t.Errorf("expected user %s, got %s", user, tok.User)
+	if tok.user != user {
+		t.Errorf("expected user %s, got %s", user, tok.user)
 	}
 
 	// Delete token

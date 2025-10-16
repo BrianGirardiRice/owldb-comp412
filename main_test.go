@@ -17,7 +17,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// TestClient represents a simulated client interacting with the test server.
+// TestClient represents a simulated concurrent client interacting with the test server.
 // It stores a user token, userID, and a reference to the httptest.Server.
 type TestClient struct {
 	token  string
@@ -73,7 +73,7 @@ func createClient(t *testing.T, server *httptest.Server, userID int) *TestClient
 	var loginResp map[string]string
 	json.NewDecoder(resp.Body).Decode(&loginResp)
 
-	return &TestClient{
+	return &testClient{
 		token:  loginResp["token"],
 		userID: userID,
 		server: server,

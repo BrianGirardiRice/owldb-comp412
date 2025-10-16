@@ -24,6 +24,7 @@ func mustMarshal(v any) []byte {
 	return b
 }
 
+// SimpleMapIndexFactory is a trivial index factory used for testing.
 type SimpleMapIndexFactory struct{}
 
 // NewDocumentIndex creates a new index for document storage.
