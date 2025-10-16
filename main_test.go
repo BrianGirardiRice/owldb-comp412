@@ -52,7 +52,7 @@ func setupTestServer(t *testing.T) *httptest.Server {
 //
 // It logs in as a given userID and retrieves a token via /auth endpoint for
 // subsequent requests.
-
+//
 // Returns an authenticated TestClient.
 func createClient(t *testing.T, server *httptest.Server, userID int) *TestClient {
 	username := fmt.Sprintf("user%d", userID)
