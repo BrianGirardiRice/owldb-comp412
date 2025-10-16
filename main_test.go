@@ -73,7 +73,7 @@ func createClient(t *testing.T, server *httptest.Server, userID int) *TestClient
 	var loginResp map[string]string
 	json.NewDecoder(resp.Body).Decode(&loginResp)
 
-	return &testClient{
+	return &TestClient{
 		token:  loginResp["token"],
 		userID: userID,
 		server: server,
