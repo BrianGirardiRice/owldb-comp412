@@ -1,8 +1,3 @@
-// Package database defines the in-memory data structures and logic for managing
-// hierarchical databases composed of collections and documents.
-//
-// It supports full CRUD operations, path-based traversal, and schema validation
-// integration. The package serves as the core data layer for the HTTP server.
 package database
 
 import (

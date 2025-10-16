@@ -3,6 +3,12 @@
 //
 // It supports full CRUD operations, path-based traversal, and schema validation
 // integration. The package serves as the core data layer for the HTTP server.
+//
+// It also implements Server-Sent Events (SSE) subscriptions, providing  mechanisms
+// to manage real-time subscriptions for documents and collections, allowing clients
+// to receive live updates and deletions through persistent HTTP connections.
+// Subscriptions are tied to specific resource instances, so recreated resources
+// with the same name will not trigger events for existing subscriptions.
 package database
 
 import (
