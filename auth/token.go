@@ -23,9 +23,9 @@ type tokenStore interface {
 // token represents an issued authentication token along with its metadata.
 // (user and expiry time).
 type token struct {
-	User      string
-	CreatedAt time.Time
-	Expiry    time.Time
+	user      string
+	createdAt time.Time
+	expiry    time.Time
 }
 
 // tokenStorage is an in-memory implementation of tokenStore.
@@ -61,7 +61,7 @@ func (s *tokenStorage) Save(tok string, user string, expiry time.Time) error {
 	if _, exists := s.tokens[tok]; exists {
 		return errors.New("token already exists")
 	}
-	s.tokens[tok] = token{User: user, CreatedAt: time.Now().UTC(), Expiry: expiry}
+	s.tokens[tok] = token{user: user, createdAt: time.Now().UTC(), expiry: expiry}
 	return nil
 }
 
@@ -110,7 +110,7 @@ func (s *tokenStorage) GC(now time.Time) {
 	s.mtx.Lock()
 	defer s.mtx.Unlock()
 	for k, v := range s.tokens {
-		if now.After(v.Expiry) {
+		if now.After(v.expiry) {
 			delete(s.tokens, k)
 		}
 	}
