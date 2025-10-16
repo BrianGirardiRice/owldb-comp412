@@ -1455,15 +1455,14 @@ func TestBroadcastFunctions(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 
 	t.Run("BroadcastUpdate", func(t *testing.T) {
+		sh := NewSubscriptionHandler()
 		doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
 		coll := newCollection("/testDB", indexFactory)
 
 		ch := make(chan sseEvent, 10)
-		subscribersMtx.Lock()
-		docSubscribers["/testDB/doc1"] = []subscriptionInfo{{ch: ch, instance: doc}}
-		subscribersMtx.Unlock()
+		sh.addSubscriber(sh.docSubscribers, "/testDB/doc1", ch, doc)
 
-		BroadcastUpdate("/testDB/doc1", doc, coll)
+		sh.BroadcastUpdate("/testDB/doc1", doc, coll)
 
 		select {
 		case ev := <-ch:
@@ -1474,28 +1473,26 @@ func TestBroadcastFunctions(t *testing.T) {
 			t.Error("expected to receive update event")
 		}
 
-		subscribersMtx.Lock()
-		delete(docSubscribers, "/testDB/doc1")
-		subscribersMtx.Unlock()
+		sh.removeSubscriber(sh.docSubscribers, "/testDB/doc1", ch)
 		close(ch)
 	})
 
 	t.Run("BroadcastUpdate Nil Document", func(t *testing.T) {
-		BroadcastUpdate("/testDB/doc1", nil, nil)
+		sh := NewSubscriptionHandler()
+		sh.BroadcastUpdate("/testDB/doc1", nil, nil)
 	})
 
 	t.Run("BroadcastUpdate Different Instance", func(t *testing.T) {
+		sh := NewSubscriptionHandler()
 		doc1 := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
 		doc2 := newDocument("/testDB/doc1", []byte(`{"test":"data2"}`), "user2", indexFactory)
 		coll := newCollection("/testDB", indexFactory)
 
 		ch := make(chan sseEvent, 10)
-		subscribersMtx.Lock()
-		docSubscribers["/testDB/doc1"] = []subscriptionInfo{{ch: ch, instance: doc1}}
-		subscribersMtx.Unlock()
+		sh.addSubscriber(sh.docSubscribers, "/testDB/doc1", ch, doc1)
 
 		// Broadcast update for doc2 (different instance)
-		BroadcastUpdate("/testDB/doc1", doc2, coll)
+		sh.BroadcastUpdate("/testDB/doc1", doc2, coll)
 
 		select {
 		case <-ch:
@@ -1504,22 +1501,19 @@ func TestBroadcastFunctions(t *testing.T) {
 			// Correct - no event received
 		}
 
-		subscribersMtx.Lock()
-		delete(docSubscribers, "/testDB/doc1")
-		subscribersMtx.Unlock()
+		sh.removeSubscriber(sh.docSubscribers, "/testDB/doc1", ch)
 		close(ch)
 	})
 
 	t.Run("BroadcastUpdate To Collection Subscriber", func(t *testing.T) {
+		sh := NewSubscriptionHandler()
 		doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
 		coll := newCollection("/testDB", indexFactory)
 
 		ch := make(chan sseEvent, 10)
-		subscribersMtx.Lock()
-		collectionSubscribers["/testDB"] = []subscriptionInfo{{ch: ch, instance: coll}}
-		subscribersMtx.Unlock()
+		sh.addSubscriber(sh.collectionSubscribers, "/testDB", ch, coll)
 
-		BroadcastUpdate("/testDB/doc1", doc, coll)
+		sh.BroadcastUpdate("/testDB/doc1", doc, coll)
 
 		select {
 		case ev := <-ch:
@@ -1530,24 +1524,21 @@ func TestBroadcastFunctions(t *testing.T) {
 			t.Error("expected collection subscriber to receive update event")
 		}
 
-		subscribersMtx.Lock()
-		delete(collectionSubscribers, "/testDB")
-		subscribersMtx.Unlock()
+		sh.removeSubscriber(sh.collectionSubscribers, "/testDB", ch)
 		close(ch)
 	})
 
 	t.Run("BroadcastUpdate To Collection Subscriber Different Instance", func(t *testing.T) {
+		sh := NewSubscriptionHandler()
 		doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
 		coll1 := newCollection("/testDB", indexFactory)
 		coll2 := newCollection("/testDB", indexFactory) // Different instance
 
 		ch := make(chan sseEvent, 10)
-		subscribersMtx.Lock()
-		collectionSubscribers["/testDB"] = []subscriptionInfo{{ch: ch, instance: coll1}}
-		subscribersMtx.Unlock()
+		sh.addSubscriber(sh.collectionSubscribers, "/testDB", ch, coll1)
 
 		// Broadcast with coll2 (different instance)
-		BroadcastUpdate("/testDB/doc1", doc, coll2)
+		sh.BroadcastUpdate("/testDB/doc1", doc, coll2)
 
 		select {
 		case <-ch:
@@ -1556,21 +1547,18 @@ func TestBroadcastFunctions(t *testing.T) {
 			// Correct - no event received
 		}
 
-		subscribersMtx.Lock()
-		delete(collectionSubscribers, "/testDB")
-		subscribersMtx.Unlock()
+		sh.removeSubscriber(sh.collectionSubscribers, "/testDB", ch)
 		close(ch)
 	})
 
 	t.Run("BroadcastDelete", func(t *testing.T) {
+		sh := NewSubscriptionHandler()
 		coll := newCollection("/testDB", indexFactory)
 
 		ch := make(chan sseEvent, 10)
-		subscribersMtx.Lock()
-		docSubscribers["/testDB/doc1"] = []subscriptionInfo{{ch: ch, instance: nil}}
-		subscribersMtx.Unlock()
+		sh.addSubscriber(sh.docSubscribers, "/testDB/doc1", ch, nil)
 
-		BroadcastDelete("/testDB/doc1", coll)
+		sh.BroadcastDelete("/testDB/doc1", coll)
 
 		select {
 		case ev := <-ch:
@@ -1581,21 +1569,18 @@ func TestBroadcastFunctions(t *testing.T) {
 			t.Error("expected to receive delete event")
 		}
 
-		subscribersMtx.Lock()
-		delete(docSubscribers, "/testDB/doc1")
-		subscribersMtx.Unlock()
+		sh.removeSubscriber(sh.docSubscribers, "/testDB/doc1", ch)
 		close(ch)
 	})
 
 	t.Run("BroadcastDelete To Collection Subscriber", func(t *testing.T) {
+		sh := NewSubscriptionHandler()
 		coll := newCollection("/testDB", indexFactory)
 
 		ch := make(chan sseEvent, 10)
-		subscribersMtx.Lock()
-		collectionSubscribers["/testDB"] = []subscriptionInfo{{ch: ch, instance: coll}}
-		subscribersMtx.Unlock()
+		sh.addSubscriber(sh.collectionSubscribers, "/testDB", ch, coll)
 
-		BroadcastDelete("/testDB/doc1", coll)
+		sh.BroadcastDelete("/testDB/doc1", coll)
 
 		select {
 		case ev := <-ch:
@@ -1606,21 +1591,18 @@ func TestBroadcastFunctions(t *testing.T) {
 			t.Error("expected collection subscriber to receive delete event")
 		}
 
-		subscribersMtx.Lock()
-		delete(collectionSubscribers, "/testDB")
-		subscribersMtx.Unlock()
+		sh.removeSubscriber(sh.collectionSubscribers, "/testDB", ch)
 		close(ch)
 	})
 
 	t.Run("BroadcastCollectionDelete", func(t *testing.T) {
+		sh := NewSubscriptionHandler()
 		coll := newCollection("/testDB/coll1", indexFactory)
 
 		ch := make(chan sseEvent, 10)
-		subscribersMtx.Lock()
-		collectionSubscribers["/testDB/coll1"] = []subscriptionInfo{{ch: ch, instance: coll}}
-		subscribersMtx.Unlock()
+		sh.addSubscriber(sh.collectionSubscribers, "/testDB/coll1", ch, coll)
 
-		BroadcastCollectionDelete("/testDB/coll1", coll)
+		sh.BroadcastCollectionDelete("/testDB/coll1", coll)
 
 		select {
 		case ev := <-ch:
@@ -1631,22 +1613,19 @@ func TestBroadcastFunctions(t *testing.T) {
 			t.Error("expected to receive delete event")
 		}
 
-		subscribersMtx.Lock()
-		delete(collectionSubscribers, "/testDB/coll1")
-		subscribersMtx.Unlock()
+		sh.removeSubscriber(sh.collectionSubscribers, "/testDB/coll1", ch)
 		close(ch)
 	})
 
 	t.Run("BroadcastCollectionDelete Different Instance", func(t *testing.T) {
+		sh := NewSubscriptionHandler()
 		coll1 := newCollection("/testDB/coll1", indexFactory)
 		coll2 := newCollection("/testDB/coll1", indexFactory) // Different instance
 
 		ch := make(chan sseEvent, 10)
-		subscribersMtx.Lock()
-		collectionSubscribers["/testDB/coll1"] = []subscriptionInfo{{ch: ch, instance: coll1}}
-		subscribersMtx.Unlock()
+		sh.addSubscriber(sh.collectionSubscribers, "/testDB/coll1", ch, coll1)
 
-		BroadcastCollectionDelete("/testDB/coll1", coll2)
+		sh.BroadcastCollectionDelete("/testDB/coll1", coll2)
 
 		select {
 		case <-ch:
@@ -1655,9 +1634,7 @@ func TestBroadcastFunctions(t *testing.T) {
 			// Correct - no event received
 		}
 
-		subscribersMtx.Lock()
-		delete(collectionSubscribers, "/testDB/coll1")
-		subscribersMtx.Unlock()
+		sh.removeSubscriber(sh.collectionSubscribers, "/testDB/coll1", ch)
 		close(ch)
 	})
 }
@@ -1665,8 +1642,9 @@ func TestBroadcastFunctions(t *testing.T) {
 // TestSubscriptionHelpers covers subscription helper functions
 func TestSubscriptionHelpers(t *testing.T) {
 	t.Run("NextEventID", func(t *testing.T) {
-		id1 := nextEventID()
-		id2 := nextEventID()
+		sh := NewSubscriptionHandler()
+		id1 := sh.nextEventID()
+		id2 := sh.nextEventID()
 
 		if id1 == id2 {
 			t.Error("event IDs should be unique")
@@ -1695,33 +1673,33 @@ func TestSubscriptionHelpers(t *testing.T) {
 	})
 
 	t.Run("AddSubscriber", func(t *testing.T) {
+		sh := NewSubscriptionHandler()
 		indexFactory := &SimpleMapIndexFactory{}
-		testMap := make(map[string][]subscriptionInfo)
 		ch := make(chan sseEvent, 1)
 		doc := newDocument("/test/path", []byte(`{}`), "user1", indexFactory)
 
-		addSubscriber(testMap, "/test/path", ch, doc)
+		sh.addSubscriber(sh.docSubscribers, "/test/path", ch, doc)
 
-		if len(testMap["/test/path"]) != 1 {
+		if len(sh.docSubscribers["/test/path"]) != 1 {
 			t.Error("subscriber was not added")
 		}
 
-		if testMap["/test/path"][0].instance != doc {
+		if sh.docSubscribers["/test/path"][0].instance != doc {
 			t.Error("subscriber instance not set correctly")
 		}
 
-		delete(testMap, "/test/path")
+		sh.removeSubscriber(sh.docSubscribers, "/test/path", ch)
 		close(ch)
 	})
 
 	t.Run("RemoveSubscriber", func(t *testing.T) {
-		testMap := make(map[string][]subscriptionInfo)
+		sh := NewSubscriptionHandler()
 		ch := make(chan sseEvent, 1)
-		testMap["/test/path"] = []subscriptionInfo{{ch: ch, instance: nil}}
+		sh.docSubscribers["/test/path"] = []subscriptionInfo{{ch: ch, instance: nil}}
 
-		removeSubscriber(testMap, "/test/path", ch)
+		sh.removeSubscriber(sh.docSubscribers, "/test/path", ch)
 
-		if len(testMap["/test/path"]) != 0 {
+		if len(sh.docSubscribers["/test/path"]) != 0 {
 			t.Error("subscriber was not removed")
 		}
 
@@ -1729,6 +1707,7 @@ func TestSubscriptionHelpers(t *testing.T) {
 	})
 
 	t.Run("SendToSubscribers", func(t *testing.T) {
+		sh := NewSubscriptionHandler()
 		indexFactory := &SimpleMapIndexFactory{}
 		doc := newDocument("/test/doc", []byte(`{}`), "user1", indexFactory)
 
@@ -1740,7 +1719,7 @@ func TestSubscriptionHelpers(t *testing.T) {
 		}
 
 		ev := sseEvent{eventType: "test", data: "data", id: "1"}
-		sendToSubscribers(subs, ev, doc)
+		sh.sendToSubscribers(subs, ev, doc)
 
 		select {
 		case received := <-ch1:
@@ -1756,6 +1735,7 @@ func TestSubscriptionHelpers(t *testing.T) {
 	})
 
 	t.Run("SendToSubscribers Different Instance", func(t *testing.T) {
+		sh := NewSubscriptionHandler()
 		indexFactory := &SimpleMapIndexFactory{}
 		doc1 := newDocument("/test/doc", []byte(`{}`), "user1", indexFactory)
 		doc2 := newDocument("/test/doc", []byte(`{}`), "user2", indexFactory)
@@ -1764,7 +1744,7 @@ func TestSubscriptionHelpers(t *testing.T) {
 		subs := []subscriptionInfo{{ch: ch, instance: doc1}}
 
 		ev := sseEvent{eventType: "test", data: "data", id: "1"}
-		sendToSubscribers(subs, ev, doc2) // Different instance
+		sh.sendToSubscribers(subs, ev, doc2) // Different instance
 
 		select {
 		case <-ch:
@@ -1777,6 +1757,7 @@ func TestSubscriptionHelpers(t *testing.T) {
 	})
 
 	t.Run("SendToSubscribers Full Channel", func(t *testing.T) {
+		sh := NewSubscriptionHandler()
 		indexFactory := &SimpleMapIndexFactory{}
 		doc := newDocument("/test/doc", []byte(`{}`), "user1", indexFactory)
 
@@ -1787,7 +1768,7 @@ func TestSubscriptionHelpers(t *testing.T) {
 
 		done := make(chan bool)
 		go func() {
-			sendToSubscribers(subs, ev, doc)
+			sh.sendToSubscribers(subs, ev, doc)
 			done <- true
 		}()
 
@@ -1807,6 +1788,7 @@ func TestSubscribeHandler(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 
 	t.Run("Subscribe to Document", func(t *testing.T) {
+		sh := NewSubscriptionHandler()
 		doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
 
 		req := httptest.NewRequest("GET", "/v1/testDB/doc1?mode=subscribe", nil)
@@ -1814,29 +1796,30 @@ func TestSubscribeHandler(t *testing.T) {
 
 		done := make(chan bool)
 		go func() {
-			SubscribeHandler(w, req, doc, "/testDB/doc1", true, false, doc, nil)
+			sh.SubscribeHandler(w, req, doc, "/testDB/doc1", true, false, doc, nil)
 			done <- true
 		}()
 
 		time.Sleep(50 * time.Millisecond)
 
-		subscribersMtx.Lock()
-		subCount := len(docSubscribers["/testDB/doc1"])
-		subscribersMtx.Unlock()
+		sh.subscribersMtx.Lock()
+		subCount := len(sh.docSubscribers["/testDB/doc1"])
+		sh.subscribersMtx.Unlock()
 
 		if subCount != 1 {
 			t.Errorf("expected 1 subscriber, got %d", subCount)
 		}
 
 		// Clean up by removing from map (channel will be closed by SubscribeHandler)
-		subscribersMtx.Lock()
-		delete(docSubscribers, "/testDB/doc1")
-		subscribersMtx.Unlock()
+		sh.subscribersMtx.Lock()
+		delete(sh.docSubscribers, "/testDB/doc1")
+		sh.subscribersMtx.Unlock()
 
 		time.Sleep(50 * time.Millisecond)
 	})
 
 	t.Run("Subscribe to Collection", func(t *testing.T) {
+		sh := NewSubscriptionHandler()
 		coll := newCollection("/testDB", indexFactory)
 
 		req := httptest.NewRequest("GET", "/v1/testDB?mode=subscribe", nil)
@@ -1844,24 +1827,24 @@ func TestSubscribeHandler(t *testing.T) {
 
 		done := make(chan bool)
 		go func() {
-			SubscribeHandler(w, req, coll, "/testDB", false, true, nil, coll)
+			sh.SubscribeHandler(w, req, coll, "/testDB", false, true, nil, coll)
 			done <- true
 		}()
 
 		time.Sleep(50 * time.Millisecond)
 
-		subscribersMtx.Lock()
-		subCount := len(collectionSubscribers["/testDB"])
-		subscribersMtx.Unlock()
+		sh.subscribersMtx.Lock()
+		subCount := len(sh.collectionSubscribers["/testDB"])
+		sh.subscribersMtx.Unlock()
 
 		if subCount != 1 {
 			t.Errorf("expected 1 subscriber, got %d", subCount)
 		}
 
 		// Clean up by removing from map (channel will be closed by SubscribeHandler)
-		subscribersMtx.Lock()
-		delete(collectionSubscribers, "/testDB")
-		subscribersMtx.Unlock()
+		sh.subscribersMtx.Lock()
+		delete(sh.collectionSubscribers, "/testDB")
+		sh.subscribersMtx.Unlock()
 
 		time.Sleep(50 * time.Millisecond)
 	})
@@ -1886,18 +1869,18 @@ func TestHTTPGetWithSubscribe(t *testing.T) {
 
 		time.Sleep(50 * time.Millisecond)
 
-		subscribersMtx.Lock()
-		subCount := len(docSubscribers["/testDB/doc1"])
-		subscribersMtx.Unlock()
+		root.subscriptions.subscribersMtx.Lock()
+		subCount := len(root.subscriptions.docSubscribers["/testDB/doc1"])
+		root.subscriptions.subscribersMtx.Unlock()
 
 		if subCount != 1 {
 			t.Errorf("expected 1 subscriber, got %d", subCount)
 		}
 
 		// Clean up by removing from map (channel will be closed by SubscribeHandler)
-		subscribersMtx.Lock()
-		delete(docSubscribers, "/testDB/doc1")
-		subscribersMtx.Unlock()
+		root.subscriptions.subscribersMtx.Lock()
+		delete(root.subscriptions.docSubscribers, "/testDB/doc1")
+		root.subscriptions.subscribersMtx.Unlock()
 
 		time.Sleep(50 * time.Millisecond)
 	})
