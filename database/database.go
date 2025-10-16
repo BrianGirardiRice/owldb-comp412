@@ -376,6 +376,8 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 		}
 
 		fullDocPath := "/" + databaseName + document.getPath()
+		uri := "/v1" + fullDocPath
+		w.Header().Set("Location", uri)
 		slog.Info("Broadcasting document update", "path", fullDocPath)
 		rd.subscriptions.BroadcastUpdate(fullDocPath, document, collection)
 
@@ -388,6 +390,10 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			http.Error(w, "Collection already exists at this path.", http.StatusBadRequest)
 			return
 		}
+
+		uri := "/v1/" + databaseName + collection.getPath()
+		w.Header().Set("Location", uri)
+
 		response, err2 := json.Marshal(map[string]string{"uri": "/v1/" + databaseName + collection.getPath()})
 		w.WriteHeader(http.StatusCreated)
 		w.Write(response)

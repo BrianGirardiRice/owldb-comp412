@@ -2114,3 +2114,363 @@ func TestHTTPResponseHeaders(t *testing.T) {
 		}
 	})
 }
+
+// TestLocationHeader covers Location header in POST and PUT responses
+func TestLocationHeader(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+
+	t.Run("POST Document - Location Header Set", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.createDatabaseCollection("testDB")
+
+		body := bytes.NewBuffer([]byte(`{"name":"John","age":30}`))
+		req := httptest.NewRequest("POST", "/v1/testDB", body)
+		w := httptest.NewRecorder()
+
+		root.Post(w, req, "user1", nil)
+
+		if w.Code != http.StatusCreated {
+			t.Errorf("expected 201, got %d", w.Code)
+		}
+
+		location := w.Header().Get("Location")
+		if location == "" {
+			t.Error("Location header not set for POST")
+		}
+
+		if !strings.HasPrefix(location, "/v1/testDB/") {
+			t.Errorf("Location header has wrong prefix: %s", location)
+		}
+
+		// Verify the location is valid by parsing response
+		var response map[string]string
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["uri"] != location {
+			t.Errorf("Location header (%s) doesn't match response uri (%s)", location, response["uri"])
+		}
+	})
+
+	t.Run("POST Nested Document - Location Header Set", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		doc, _ := db.upsertDocument("doc1", []byte(`{}`), "user1")
+		doc.insertCollectionIfNotExists("coll1")
+
+		body := bytes.NewBuffer([]byte(`{"test":"data"}`))
+		req := httptest.NewRequest("POST", "/v1/testDB/doc1/coll1", body)
+		w := httptest.NewRecorder()
+
+		root.Post(w, req, "user1", nil)
+
+		if w.Code != http.StatusCreated {
+			t.Errorf("expected 201, got %d", w.Code)
+		}
+
+		location := w.Header().Get("Location")
+		if location == "" {
+			t.Error("Location header not set for nested POST")
+		}
+
+		if !strings.HasPrefix(location, "/v1/testDB/doc1/coll1/") {
+			t.Errorf("Location header has wrong prefix: %s", location)
+		}
+	})
+
+	t.Run("PUT New Document - Location Header Set", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.createDatabaseCollection("testDB")
+
+		body := bytes.NewBuffer([]byte(`{"name":"Jane"}`))
+		req := httptest.NewRequest("PUT", "/v1/testDB/user1", body)
+		w := httptest.NewRecorder()
+
+		root.Put(w, req, "user1", nil)
+
+		if w.Code != http.StatusCreated {
+			t.Errorf("expected 201, got %d", w.Code)
+		}
+
+		location := w.Header().Get("Location")
+		if location == "" {
+			t.Error("Location header not set for PUT (new document)")
+		}
+
+		expectedLocation := "/v1/testDB/user1"
+		if location != expectedLocation {
+			t.Errorf("Location header = %s, want %s", location, expectedLocation)
+		}
+
+		// Verify the location matches response
+		var response map[string]string
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["uri"] != location {
+			t.Errorf("Location header (%s) doesn't match response uri (%s)", location, response["uri"])
+		}
+	})
+
+	t.Run("PUT Update Existing Document - Location Header Set", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("user1", []byte(`{"name":"Original"}`), "user1")
+
+		body := bytes.NewBuffer([]byte(`{"name":"Updated"}`))
+		req := httptest.NewRequest("PUT", "/v1/testDB/user1", body)
+		w := httptest.NewRecorder()
+
+		root.Put(w, req, "user1", nil)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		location := w.Header().Get("Location")
+		if location == "" {
+			t.Error("Location header not set for PUT (update)")
+		}
+
+		expectedLocation := "/v1/testDB/user1"
+		if location != expectedLocation {
+			t.Errorf("Location header = %s, want %s", location, expectedLocation)
+		}
+	})
+
+	t.Run("PUT New Collection - Location Header Set", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{}`), "user1")
+
+		req := httptest.NewRequest("PUT", "/v1/testDB/doc1/coll1", nil)
+		w := httptest.NewRecorder()
+
+		root.Put(w, req, "user1", nil)
+
+		if w.Code != http.StatusCreated {
+			t.Errorf("expected 201, got %d", w.Code)
+		}
+
+		location := w.Header().Get("Location")
+		if location == "" {
+			t.Error("Location header not set for PUT (new collection)")
+		}
+
+		expectedLocation := "/v1/testDB/doc1/coll1"
+		if location != expectedLocation {
+			t.Errorf("Location header = %s, want %s", location, expectedLocation)
+		}
+
+		// Verify the location matches response
+		var response map[string]string
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["uri"] != location {
+			t.Errorf("Location header (%s) doesn't match response uri (%s)", location, response["uri"])
+		}
+	})
+
+	t.Run("PUT Deeply Nested Document - Location Header Set", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		doc1, _ := db.upsertDocument("doc1", []byte(`{}`), "user1")
+		coll1, _ := doc1.insertCollectionIfNotExists("coll1")
+		doc2, _ := coll1.upsertDocument("doc2", []byte(`{}`), "user1")
+		doc2.insertCollectionIfNotExists("coll2")
+
+		body := bytes.NewBuffer([]byte(`{"deep":"value"}`))
+		req := httptest.NewRequest("PUT", "/v1/testDB/doc1/coll1/doc2/coll2/doc3", body)
+		w := httptest.NewRecorder()
+
+		root.Put(w, req, "user1", nil)
+
+		if w.Code != http.StatusCreated {
+			t.Errorf("expected 201, got %d", w.Code)
+		}
+
+		location := w.Header().Get("Location")
+		if location == "" {
+			t.Error("Location header not set for deeply nested PUT")
+		}
+
+		expectedLocation := "/v1/testDB/doc1/coll1/doc2/coll2/doc3"
+		if location != expectedLocation {
+			t.Errorf("Location header = %s, want %s", location, expectedLocation)
+		}
+	})
+
+	t.Run("PUT with NoOverwrite Mode - Location Header Set", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.createDatabaseCollection("testDB")
+
+		body := bytes.NewBuffer([]byte(`{"data":"first"}`))
+		req := httptest.NewRequest("PUT", "/v1/testDB/doc1?mode=nooverwrite", body)
+		w := httptest.NewRecorder()
+
+		root.Put(w, req, "user1", nil)
+
+		if w.Code != http.StatusCreated {
+			t.Errorf("expected 201, got %d", w.Code)
+		}
+
+		location := w.Header().Get("Location")
+		if location == "" {
+			t.Error("Location header not set for PUT with nooverwrite mode")
+		}
+
+		expectedLocation := "/v1/testDB/doc1"
+		if location != expectedLocation {
+			t.Errorf("Location header = %s, want %s", location, expectedLocation)
+		}
+	})
+
+	t.Run("POST Multiple Documents - Unique Locations", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.createDatabaseCollection("testDB")
+
+		locations := make(map[string]bool)
+
+		// Create 5 documents via POST
+		for i := 0; i < 5; i++ {
+			body := bytes.NewBuffer([]byte(fmt.Sprintf(`{"index":%d}`, i)))
+			req := httptest.NewRequest("POST", "/v1/testDB", body)
+			w := httptest.NewRecorder()
+
+			root.Post(w, req, "user1", nil)
+
+			if w.Code != http.StatusCreated {
+				t.Errorf("POST %d: expected 201, got %d", i, w.Code)
+			}
+
+			location := w.Header().Get("Location")
+			if location == "" {
+				t.Errorf("POST %d: Location header not set", i)
+			}
+
+			// Check for uniqueness
+			if locations[location] {
+				t.Errorf("POST %d: Duplicate location %s", i, location)
+			}
+			locations[location] = true
+		}
+
+		// Should have 5 unique locations
+		if len(locations) != 5 {
+			t.Errorf("Expected 5 unique locations, got %d", len(locations))
+		}
+	})
+
+	t.Run("Location Header Format", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.createDatabaseCollection("myDatabase")
+
+		body := bytes.NewBuffer([]byte(`{"test":"value"}`))
+		req := httptest.NewRequest("PUT", "/v1/myDatabase/myDocument", body)
+		w := httptest.NewRecorder()
+
+		root.Put(w, req, "user1", nil)
+
+		location := w.Header().Get("Location")
+
+		// Location should be an absolute path starting with /v1/
+		if !strings.HasPrefix(location, "/v1/") {
+			t.Errorf("Location should start with /v1/, got: %s", location)
+		}
+
+		// Should not have trailing slash
+		if strings.HasSuffix(location, "/") {
+			t.Errorf("Location should not have trailing slash: %s", location)
+		}
+
+		// Should contain database name
+		if !strings.Contains(location, "myDatabase") {
+			t.Errorf("Location should contain database name: %s", location)
+		}
+
+		// Should contain document name
+		if !strings.Contains(location, "myDocument") {
+			t.Errorf("Location should contain document name: %s", location)
+		}
+	})
+}
+
+// TestLocationHeaderErrors covers error cases that should not set Location header
+func TestLocationHeaderErrors(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+
+	t.Run("PUT NoOverwrite Conflict - No Location Header", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"original":"data"}`), "user1")
+
+		body := bytes.NewBuffer([]byte(`{"new":"data"}`))
+		req := httptest.NewRequest("PUT", "/v1/testDB/doc1?mode=nooverwrite", body)
+		w := httptest.NewRecorder()
+
+		root.Put(w, req, "user1", nil)
+
+		if w.Code != http.StatusPreconditionFailed {
+			t.Errorf("expected 412, got %d", w.Code)
+		}
+
+		location := w.Header().Get("Location")
+		if location != "" {
+			t.Errorf("Location header should not be set on error, got: %s", location)
+		}
+	})
+
+	t.Run("POST Invalid JSON - No Location Header", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.createDatabaseCollection("testDB")
+
+		body := bytes.NewBuffer([]byte(`{invalid json`))
+		req := httptest.NewRequest("POST", "/v1/testDB", body)
+		w := httptest.NewRecorder()
+
+		root.Post(w, req, "user1", nil)
+
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400, got %d", w.Code)
+		}
+
+		location := w.Header().Get("Location")
+		if location != "" {
+			t.Errorf("Location header should not be set on error, got: %s", location)
+		}
+	})
+
+	t.Run("POST to Non-existent Database - No Location Header", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+
+		body := bytes.NewBuffer([]byte(`{"data":"value"}`))
+		req := httptest.NewRequest("POST", "/v1/nonExistentDB", body)
+		w := httptest.NewRecorder()
+
+		root.Post(w, req, "user1", nil)
+
+		if w.Code != http.StatusNotFound {
+			t.Errorf("expected 404, got %d", w.Code)
+		}
+
+		location := w.Header().Get("Location")
+		if location != "" {
+			t.Errorf("Location header should not be set on error, got: %s", location)
+		}
+	})
+
+	t.Run("PUT to Non-existent Path - No Location Header", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.createDatabaseCollection("testDB")
+
+		body := bytes.NewBuffer([]byte(`{"data":"value"}`))
+		req := httptest.NewRequest("PUT", "/v1/testDB/nonExistent/doc1", body)
+		w := httptest.NewRecorder()
+
+		root.Put(w, req, "user1", nil)
+
+		if w.Code != http.StatusNotFound {
+			t.Errorf("expected 404, got %d", w.Code)
+		}
+
+		location := w.Header().Get("Location")
+		if location != "" {
+			t.Errorf("Location header should not be set on error, got: %s", location)
+		}
+	})
+}
