@@ -17,8 +17,8 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// TestClient represents a concurrent client
-type TestClient struct {
+// testClient represents a concurrent client
+type testClient struct {
 	token  string
 	userID int
 	server *httptest.Server
@@ -46,7 +46,7 @@ func setupTestServer(t *testing.T) *httptest.Server {
 }
 
 // Helper to create authenticated client
-func createClient(t *testing.T, server *httptest.Server, userID int) *TestClient {
+func createClient(t *testing.T, server *httptest.Server, userID int) *testClient {
 	username := fmt.Sprintf("user%d", userID)
 
 	// Login to get token
@@ -65,7 +65,7 @@ func createClient(t *testing.T, server *httptest.Server, userID int) *TestClient
 	var loginResp map[string]string
 	json.NewDecoder(resp.Body).Decode(&loginResp)
 
-	return &TestClient{
+	return &testClient{
 		token:  loginResp["token"],
 		userID: userID,
 		server: server,
@@ -74,7 +74,7 @@ func createClient(t *testing.T, server *httptest.Server, userID int) *TestClient
 }
 
 // Helper methods for TestClient
-func (c *TestClient) makeRequest(method, path string, body []byte) (*http.Response, error) {
+func (c *testClient) makeRequest(method, path string, body []byte) (*http.Response, error) {
 	var bodyReader io.Reader
 	if body != nil {
 		bodyReader = bytes.NewReader(body)
@@ -91,7 +91,7 @@ func (c *TestClient) makeRequest(method, path string, body []byte) (*http.Respon
 	return http.DefaultClient.Do(req)
 }
 
-func (c *TestClient) createDatabase(dbName string) error {
+func (c *testClient) createDatabase(dbName string) error {
 	resp, err := c.makeRequest("PUT", "/v1/"+dbName, nil)
 	if err != nil {
 		return err
@@ -104,7 +104,7 @@ func (c *TestClient) createDatabase(dbName string) error {
 	return nil
 }
 
-func (c *TestClient) putDocument(path string, doc map[string]interface{}) error {
+func (c *testClient) putDocument(path string, doc map[string]interface{}) error {
 	body, _ := json.Marshal(doc)
 	resp, err := c.makeRequest("PUT", path, body)
 	if err != nil {
@@ -119,7 +119,7 @@ func (c *TestClient) putDocument(path string, doc map[string]interface{}) error 
 	return nil
 }
 
-func (c *TestClient) getDocument(path string) (map[string]interface{}, error) {
+func (c *testClient) getDocument(path string) (map[string]interface{}, error) {
 	resp, err := c.makeRequest("GET", path, nil)
 	if err != nil {
 		return nil, err
@@ -137,7 +137,7 @@ func (c *TestClient) getDocument(path string) (map[string]interface{}, error) {
 	return result, nil
 }
 
-func (c *TestClient) deleteDocument(path string) error {
+func (c *testClient) deleteDocument(path string) error {
 	resp, err := c.makeRequest("DELETE", path, nil)
 	if err != nil {
 		return err

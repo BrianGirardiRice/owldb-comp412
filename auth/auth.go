@@ -12,20 +12,20 @@ import (
 	"time"
 )
 
-// LoginRequest represents the minimal JSON payload used for login.
-type LoginRequest struct {
-	Username string `json:"username"`
+// loginRequest represents the minimal JSON payload used for login.
+type loginRequest struct {
+	Username string `json:"username"` // The name of the user attempting to log in.
 }
 
-// Auth handles authentication and token management logic.
-// It depends on a tokenStore
-type Auth struct {
+// auth handles authentication and token management logic.
+// It depends on a tokenStore.
+type auth struct {
 	store tokenStore
 }
 
 // NewAuth constructs and returns an Auth object using the provided tokenStore.
-func NewAuth(store tokenStore) *Auth {
-	return &Auth{store: store}
+func NewAuth(store tokenStore) *auth {
+	return &auth{store: store}
 }
 
 // Login handles POST /auth requests.
@@ -34,11 +34,11 @@ func NewAuth(store tokenStore) *Auth {
 // stores it with an expiration time (1 hour), and returns the token in JSON form.
 //
 // Returns HTTP 400 for invalid payloads, and HTTP 500 for internal errors.
-func (a *Auth) Login(w http.ResponseWriter, r *http.Request) {
+func (a *auth) Login(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 
-	var loginReq LoginRequest
+	var loginReq loginRequest
 	if err := json.NewDecoder(r.Body).Decode(&loginReq); err != nil {
 		slog.Error("Login: invalid request payload")
 		http.Error(w, "Invalid request payload", http.StatusBadRequest)
@@ -85,7 +85,7 @@ func (a *Auth) Login(w http.ResponseWriter, r *http.Request) {
 // token from storage, and responds with HTTP 204 on success.
 //
 // Returns HTTP 401 if the token is missing, malformed, or invalid.
-func (a *Auth) Logout(w http.ResponseWriter, r *http.Request) {
+func (a *auth) Logout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 
@@ -122,15 +122,15 @@ func (a *Auth) Logout(w http.ResponseWriter, r *http.Request) {
 //	("", false) if the token is invalid or expired.
 //
 // Expired tokens are automatically removed from the tokenStore.
-func (a *Auth) ValidateToken(token string) (string, bool) {
+func (a *auth) ValidateToken(token string) (string, bool) {
 	t, ok, err := a.store.Get(token)
 	if err != nil || !ok {
 		return "", false
 	}
-	if time.Now().UTC().After(t.Expiry) {
+	if time.Now().UTC().After(t.expiry) {
 		// token expired, so remove it.
 		_, _ = a.store.Delete(token)
 		return "", false
 	}
-	return t.User, true
+	return t.user, true
 }
