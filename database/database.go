@@ -77,13 +77,29 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 		return
 	}
 
+	interval := r.URL.Query().Get("interval")
+	if interval == "" {
+		interval = "[,]"
+	}
+
+	interval = strings.TrimPrefix(interval, "[")
+	interval = strings.TrimSuffix(interval, "]")
+	intervalParts := strings.Split(interval, ",")
+	if len(intervalParts) != 2 {
+		slog.Error("Get: Interval is not well formed", "interval", r.URL.Query().Get("interval"))
+		http.Error(w, "Error: Interval is not well formed.", http.StatusBadRequest)
+		return
+	}
+	start := intervalParts[0]
+	end := intervalParts[1]
+
 	if isCollection {
 		// Getting All Documents in Collection
 		// We need to Marshal each document, and then append them all to a list
 		// json.RawMessage is basically []byte but doesn't get double encoded
 		// TODO: Let's make this of type JSONValue instead ?
 		allDocsJson := make([]json.RawMessage, 0)
-		docs, err := collection.listAllInCollection()
+		docs, err := collection.queryCollection(start, end)
 		if err != nil {
 			slog.Error("Get: error listing all docs in collection", "error", err)
 			http.Error(w, `"internal server error"`, http.StatusInternalServerError)
@@ -110,6 +126,10 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 		w.WriteHeader(http.StatusOK)
 		w.Write(encoded)
 	} else if isDocument {
+		if r.URL.Query().Get("interval") != "" {
+			slog.Error("Get: Should not specify an interval for GET on a document", "interval", r.URL.Query().Get("interval"))
+			http.Error(w, "Should not specify an interval for GET on a document", http.StatusBadRequest)
+		}
 		// Getting document
 		marshalled, err := json.Marshal(document)
 		if err != nil {

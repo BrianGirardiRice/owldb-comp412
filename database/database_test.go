@@ -135,7 +135,7 @@ func TestCollection(t *testing.T) {
 		db.upsertDocument("doc2", []byte(`{}`), user)
 		db.upsertDocument("doc3", []byte(`{}`), user)
 
-		docs, err := db.listAllInCollection()
+		docs, err := db.queryCollection("", "")
 		if err != nil {
 			t.Fatalf("ListAllInCollection failed: %v", err)
 		}
@@ -2005,7 +2005,7 @@ func TestConcurrentAccess(t *testing.T) {
 			<-done
 		}
 
-		docs, err := db.listAllInCollection()
+		docs, err := db.queryCollection("", "")
 		if err != nil {
 			t.Fatalf("ListAllInCollection failed: %v", err)
 		}
@@ -2098,7 +2098,7 @@ func TestEdgeCases(t *testing.T) {
 		if !exists {
 			t.Fatal("Original collection should still exist")
 		}
-		docs, _ := existingColl.listAllInCollection()
+		docs, _ := existingColl.queryCollection("", "")
 		if len(docs) != 1 {
 			t.Error("Original collection should still have its document")
 		}

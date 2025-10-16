@@ -41,12 +41,13 @@ func newCollection(path string, factory indexFactory) *Collection {
 	}
 }
 
-// listAllInCollection returns all Documents contained in the Collection.
+// queryCollection returns all Documents contained in the Collection.
+// You must specify a well-formatted start and end interval. If empty string, no start or end.
 // The returned slice is a snapshot — concurrent modifications may not be reflected.
-func (c *Collection) listAllInCollection() (d []*Document, err error) {
+func (c *Collection) queryCollection(start string, end string) (d []*Document, err error) {
 	// Query full range: here we pass zero-values for start/end to indicate "all".
 	ctx := context.Background()
-	seq, err := c.index.Query(ctx, "", "")
+	seq, err := c.index.Query(ctx, start, end)
 	if err != nil {
 		slog.Error("ListAllInCollection: Error listing docs in collection", "error", err)
 		return nil, err
