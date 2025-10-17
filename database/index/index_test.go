@@ -470,6 +470,7 @@ func testQueryScenarios(t *testing.T, factory IndexFactory[string, int]) {
 		}
 
 		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 		seq, err := idx.Query(ctx, 0, 0)
 		if err != nil {
 			t.Fatalf("query failed: %v", err)
