@@ -102,7 +102,7 @@ func (sh *subscriptionHandler) subscribeHandler(w http.ResponseWriter, r *http.R
 	if !ok {
 		slog.Error("ResponseWriter does not support flushing")
 		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte("Streaming unsupported"))
+		w.Write([]byte("\"Streaming unsupported\""))
 		return
 	}
 
@@ -115,7 +115,7 @@ func (sh *subscriptionHandler) subscribeHandler(w http.ResponseWriter, r *http.R
 	if !isDocument && !isCollection {
 		slog.Error("Invalid resource type for subscription", "path", subscriptionPath, "type", fmt.Sprintf("%T", resource))
 		w.WriteHeader(http.StatusBadRequest)
-		w.Write([]byte("Invalid resource type"))
+		w.Write([]byte("\"Invalid resource type\""))
 		return
 	}
 
@@ -137,7 +137,7 @@ func (sh *subscriptionHandler) subscribeHandler(w http.ResponseWriter, r *http.R
 		if err != nil {
 			slog.Error("Failed to marshal initial document", "path", subscriptionPath, "error", err)
 			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte("Failed to marshal document"))
+			w.Write([]byte("\"Failed to marshal document\""))
 			return
 		}
 		initialData = string(docJSON)
@@ -149,7 +149,7 @@ func (sh *subscriptionHandler) subscribeHandler(w http.ResponseWriter, r *http.R
 		if err != nil {
 			slog.Error("Failed to list initial collection", "path", subscriptionPath, "error", err)
 			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte("Failed to list collection"))
+			w.Write([]byte("\"Failed to list collection\""))
 			return
 		}
 
@@ -167,7 +167,7 @@ func (sh *subscriptionHandler) subscribeHandler(w http.ResponseWriter, r *http.R
 			if err != nil {
 				slog.Error("Failed to marshal collection", "path", subscriptionPath, "error", err)
 				w.WriteHeader(http.StatusInternalServerError)
-				w.Write([]byte("Failed to marshal collection"))
+				w.Write([]byte("\"Failed to marshal collection\""))
 				return
 			}
 			initialData = string(encoded)

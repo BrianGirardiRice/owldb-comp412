@@ -17,31 +17,31 @@ type mockDatabase struct{}
 // Get is a mock implementation that responds with "GET" to any request.
 func (m *mockDatabase) Get(w http.ResponseWriter, r *http.Request, username string) {
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("GET"))
+	w.Write([]byte("\"GET\""))
 }
 
 // Post is a mock implementation that responds with "POST" to any request.
 func (m *mockDatabase) Post(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("POST"))
+	w.Write([]byte("\"POST\""))
 }
 
 // Put is a mock implementation that responds with "PUT" to any request.
 func (m *mockDatabase) Put(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("PUT"))
+	w.Write([]byte("\"PUT\""))
 }
 
 // Delete is a mock implementation that responds with "DELETE" to any request.
 func (m *mockDatabase) Delete(w http.ResponseWriter, r *http.Request, username string) {
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("DELETE"))
+	w.Write([]byte("\"DELETE\""))
 }
 
 // Patch is a mock implementation that responds with "PATCH" to any request.
 func (m *mockDatabase) Patch(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("PATCH"))
+	w.Write([]byte("\"PATCH\""))
 }
 
 // mockAuth is a test implementation of the IAuth interface. It tracks whether
@@ -56,14 +56,14 @@ type mockAuth struct {
 func (a *mockAuth) Login(w http.ResponseWriter, r *http.Request) {
 	a.loginCalled = true
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("LOGIN"))
+	w.Write([]byte("\"LOGIN\""))
 }
 
 // Logout records that the login method was called and responds with "LOGOUT".
 func (a *mockAuth) Logout(w http.ResponseWriter, r *http.Request) {
 	a.logoutCalled = true
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("LOGOUT"))
+	w.Write([]byte("\"LOGOUT\""))
 }
 
 // ValidateToken returns a username if the token is "valid_token", false
