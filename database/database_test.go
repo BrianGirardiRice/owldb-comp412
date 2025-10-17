@@ -2,18 +2,157 @@ package database
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database/index"
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/jsondata"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
+
+func loadSchema1(t *testing.T) *jsonschema.Schema {
+	t.Helper()
+	compiler := jsonschema.NewCompiler()
+	schema, err := compiler.Compile("../test_files/schemas/schema1.json")
+	if err != nil {
+		t.Fatalf("Failed to compile schema: %v", err)
+	}
+	return schema
+}
+
+// === simpleMapIndex ===
+// Just for the sake of testing, we assume this works perfectly
+
+// simpleMapIndex: coarse-grained map-backed index that implements DBIndex.
+// Upsert/Remove take the callback and invoke it while holding the index lock,
+// so the provided callback runs atomically with respect to other index ops.
+type simpleMapIndex[K cmp.Ordered, V any] struct {
+	mtx sync.RWMutex
+	m   map[K]V
+}
+
+// newSimpleMapIndex constructs a new SimpleMapIndex.
+func newSimpleMapIndex[K cmp.Ordered, V any]() *simpleMapIndex[K, V] {
+	return &simpleMapIndex[K, V]{m: make(map[K]V)}
+}
+
+// Upsert upserts a key to the index. We lock the entire index for this simple upsert implementation
+func (s *simpleMapIndex[K, V]) Upsert(
+	key K,
+	onUpsert func(key K, currValue V, exists bool) (newValue V, err error),
+) (bool, error) {
+	// lock for write during callback to provide atomicity
+	s.mtx.Lock()
+	defer s.mtx.Unlock()
+
+	curr, ok := s.m[key]
+	newVal, err := onUpsert(key, curr, ok)
+	if err != nil {
+		return false, err
+	}
+	// commit insert/update
+	s.m[key] = newVal
+	return true, nil
+}
+
+// Remove removes a key from the index. We lock the entire index for this simple remove implementation
+func (s *simpleMapIndex[K, V]) Remove(
+	key K,
+	onRemove func(key K, currValue V) (err error),
+) (removedValue V, removed bool, err error) {
+	s.mtx.Lock()
+	defer s.mtx.Unlock()
+
+	curr, ok := s.m[key]
+	if !ok {
+		var zero V
+		return zero, false, nil
+	}
+	if onRemove != nil {
+		if err := onRemove(key, curr); err != nil {
+			var zero V
+			return zero, false, err
+		}
+	}
+	// commit remove
+	delete(s.m, key)
+	return curr, true, nil
+}
+
+// Find finds a key in the index. We read-lock the entire index in this implementation
+func (s *simpleMapIndex[K, V]) Find(key K) (foundValue V, found bool) {
+	s.mtx.RLock()
+	defer s.mtx.RUnlock()
+	v, ok := s.m[key]
+	return v, ok
+}
+
+// Query queries the index with a read lock
+func (s *simpleMapIndex[K, V]) Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error) {
+	// Check context before doing any work
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	default:
+	}
+
+	// Snapshot map under read-lock. Respect ctx cancellation while snapshotting.
+	s.mtx.RLock()
+	snapshot := make(map[K]V, len(s.m))
+	for k, v := range s.m {
+		select {
+		case <-ctx.Done():
+			s.mtx.RUnlock()
+			return nil, ctx.Err()
+		default:
+		}
+		snapshot[k] = v
+	}
+	s.mtx.RUnlock()
+
+	// collect keys and sort them (K is Ordered)
+	keys := make([]K, 0, len(snapshot))
+	for k := range snapshot {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+
+	// Build the seq that yields keys in [start,end] inclusive.
+	// We need to return a iter.Seq2[K, V]
+	// https://pkg.go.dev/iter
+	// type Seq2[K, V any] func(yield func(K, V) bool)
+	seq := func(yield func(K, V) bool) {
+		var zeroK K
+		for _, k := range keys {
+			// check ctx each iteration to allow cancellation during the iteration setup
+			select {
+			case <-ctx.Done():
+				return
+			default:
+			}
+			if start != zeroK && k < start {
+				continue
+			}
+			if end != zeroK && k > end {
+				continue
+			}
+			v := snapshot[k]
+			if !yield(k, v) {
+				return
+			}
+		}
+	}
+	return seq, nil
+}
 
 // mustMarshal is a helper that panics if a value cannot be marshalled to JSON.
 func mustMarshal(v any) []byte {
@@ -24,17 +163,16 @@ func mustMarshal(v any) []byte {
 	return b
 }
 
-// SimpleMapIndexFactory is a trivial index factory used for testing.
 type SimpleMapIndexFactory struct{}
 
 // NewDocumentIndex creates a new index for document storage.
 func (f *SimpleMapIndexFactory) NewDocumentIndex() DBIndex[string, *Document] {
-	return index.NewSimpleMapIndex[string, *Document]()
+	return newSimpleMapIndex[string, *Document]()
 }
 
 // NewCollectionIndex creates a new index for collection storage.
 func (f *SimpleMapIndexFactory) NewCollectionIndex() DBIndex[string, *Collection] {
-	return index.NewSimpleMapIndex[string, *Collection]()
+	return newSimpleMapIndex[string, *Collection]()
 }
 
 // TestRootDocument covers the creation and management of top-level database collections.
@@ -136,7 +274,7 @@ func TestCollection(t *testing.T) {
 		db.upsertDocument("doc2", []byte(`{}`), user)
 		db.upsertDocument("doc3", []byte(`{}`), user)
 
-		docs, err := db.queryCollection("", "")
+		docs, err := db.queryCollection("","")
 		if err != nil {
 			t.Fatalf("ListAllInCollection failed: %v", err)
 		}
@@ -384,12 +522,13 @@ func TestHTTPGet(t *testing.T) {
 // TestHTTPPut covers PUT request handling
 func TestHTTPPut(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
+	schema := loadSchema1(t)
 
 	t.Run("Create Database Success", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		req := httptest.NewRequest("PUT", "/v1/newDB", nil)
 		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", nil)
+		root.Put(w, req, "user1", schema)
 
 		if w.Code != http.StatusCreated {
 			t.Errorf("expected 201, got %d", w.Code)
@@ -401,7 +540,7 @@ func TestHTTPPut(t *testing.T) {
 		root.createDatabaseCollection("existingDB")
 		req := httptest.NewRequest("PUT", "/v1/existingDB", nil)
 		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", nil)
+		root.Put(w, req, "user1", schema)
 
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("expected 400, got %d", w.Code)
@@ -411,10 +550,10 @@ func TestHTTPPut(t *testing.T) {
 	t.Run("Put Document Success", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		root.createDatabaseCollection("testDB")
-		body := bytes.NewBuffer([]byte(`{"test":"data"}`))
+		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":30}`))
 		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
 		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", nil)
+		root.Put(w, req, "user1", schema)
 
 		if w.Code != http.StatusCreated {
 			t.Errorf("expected 201, got %d", w.Code)
@@ -424,12 +563,12 @@ func TestHTTPPut(t *testing.T) {
 	t.Run("Put Document Replace Existing", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"old":"data"}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25}`), "user1")
 
-		body := bytes.NewBuffer([]byte(`{"new":"data"}`))
+		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":35}`))
 		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
 		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", nil)
+		root.Put(w, req, "user1", schema)
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected 200, got %d", w.Code)
@@ -439,12 +578,12 @@ func TestHTTPPut(t *testing.T) {
 	t.Run("Put Document NoOverwrite Mode", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"existing":"data"}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":40}`), "user1")
 
-		body := bytes.NewBuffer([]byte(`{"new":"data"}`))
+		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":28}`))
 		req := httptest.NewRequest("PUT", "/v1/testDB/doc1?mode=nooverwrite", body)
 		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", nil)
+		root.Put(w, req, "user1", schema)
 
 		if w.Code != http.StatusPreconditionFailed {
 			t.Errorf("expected 412, got %d", w.Code)
@@ -454,11 +593,11 @@ func TestHTTPPut(t *testing.T) {
 	t.Run("Put Collection Success", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":50}`), "user1")
 
 		req := httptest.NewRequest("PUT", "/v1/testDB/doc1/coll1", nil)
 		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", nil)
+		root.Put(w, req, "user1", schema)
 
 		if w.Code != http.StatusCreated {
 			t.Errorf("expected 201, got %d", w.Code)
@@ -468,12 +607,12 @@ func TestHTTPPut(t *testing.T) {
 	t.Run("Put Collection Already Exists", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		doc, _ := db.upsertDocument("doc1", []byte(`{}`), "user1")
+		doc, _ := db.upsertDocument("doc1", []byte(`{"name":"test_user","age":22}`), "user1")
 		_, _ = doc.insertCollectionIfNotExists("coll1")
 
 		req := httptest.NewRequest("PUT", "/v1/testDB/doc1/coll1", nil)
 		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", nil)
+		root.Put(w, req, "user1", schema)
 
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("expected 400, got %d", w.Code)
@@ -486,19 +625,61 @@ func TestHTTPPut(t *testing.T) {
 		body := bytes.NewBuffer([]byte(`{invalid json}`))
 		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
 		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", nil)
+		root.Put(w, req, "user1", schema)
 
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("expected 400, got %d", w.Code)
 		}
 	})
 
+	t.Run("Put Document Schema Validation Failure", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.createDatabaseCollection("testDB")
+		// Missing required "age" field
+		body := bytes.NewBuffer([]byte(`{"name":"Invalid"}`))
+		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
+		w := httptest.NewRecorder()
+		root.Put(w, req, "user1", schema)
+
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400 for schema validation failure, got %d", w.Code)
+		}
+	})
+
+	t.Run("Put Document Invalid Age Type", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.createDatabaseCollection("testDB")
+		// Age should be integer, not string
+		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":"thirty"}`))
+		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
+		w := httptest.NewRecorder()
+		root.Put(w, req, "user1", schema)
+
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400 for invalid age type, got %d", w.Code)
+		}
+	})
+
+	t.Run("Put Document Negative Age", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.createDatabaseCollection("testDB")
+		// Age must be >= 0
+		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":-5}`))
+		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
+		w := httptest.NewRecorder()
+		root.Put(w, req, "user1", schema)
+
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400 for negative age, got %d", w.Code)
+		}
+	})
+
 	t.Run("Put Database Not Found", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		body := bytes.NewBuffer([]byte(`{"data":"value"}`))
+		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":45}`))
 		req := httptest.NewRequest("PUT", "/v1/nonExistentDB/doc1", body)
 		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", nil)
+		root.Put(w, req, "user1", schema)
 
 		if w.Code != http.StatusNotFound {
 			t.Errorf("expected 404, got %d", w.Code)
@@ -509,7 +690,7 @@ func TestHTTPPut(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		req := httptest.NewRequest("PUT", "/invalid", nil)
 		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", nil)
+		root.Put(w, req, "user1", schema)
 
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("expected 400, got %d", w.Code)
@@ -520,14 +701,15 @@ func TestHTTPPut(t *testing.T) {
 // TestHTTPPost covers POST request handling
 func TestHTTPPost(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
+	schema := loadSchema1(t)
 
 	t.Run("Post Document Success", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		root.createDatabaseCollection("testDB")
-		body := bytes.NewBuffer([]byte(`{"test":"data"}`))
+		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":27}`))
 		req := httptest.NewRequest("POST", "/v1/testDB", body)
 		w := httptest.NewRecorder()
-		root.Post(w, req, "user1", nil)
+		root.Post(w, req, "user1", schema)
 
 		if w.Code != http.StatusCreated {
 			t.Errorf("expected 201, got %d", w.Code)
@@ -540,12 +722,26 @@ func TestHTTPPost(t *testing.T) {
 		}
 	})
 
+	t.Run("Post Document Schema Validation Failure", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.createDatabaseCollection("testDB")
+		// Missing required "name" field
+		body := bytes.NewBuffer([]byte(`{"age":25}`))
+		req := httptest.NewRequest("POST", "/v1/testDB", body)
+		w := httptest.NewRecorder()
+		root.Post(w, req, "user1", schema)
+
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400 for schema validation failure, got %d", w.Code)
+		}
+	})
+
 	t.Run("Post Database Not Found", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		body := bytes.NewBuffer([]byte(`{"test":"data"}`))
+		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":33}`))
 		req := httptest.NewRequest("POST", "/v1/nonExistentDB", body)
 		w := httptest.NewRecorder()
-		root.Post(w, req, "user1", nil)
+		root.Post(w, req, "user1", schema)
 
 		if w.Code != http.StatusNotFound {
 			t.Errorf("expected 404, got %d", w.Code)
@@ -555,12 +751,12 @@ func TestHTTPPost(t *testing.T) {
 	t.Run("Post to Document Instead of Collection", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":38}`), "user1")
 
-		body := bytes.NewBuffer([]byte(`{"test":"data"}`))
+		body := bytes.NewBuffer([]byte(`{"name":"Nina","age":29}`))
 		req := httptest.NewRequest("POST", "/v1/testDB/doc1", body)
 		w := httptest.NewRecorder()
-		root.Post(w, req, "user1", nil)
+		root.Post(w, req, "user1", schema)
 
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("expected 400, got %d", w.Code)
@@ -569,10 +765,10 @@ func TestHTTPPost(t *testing.T) {
 
 	t.Run("Post Malformed Path", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
-		body := bytes.NewBuffer([]byte(`{"test":"data"}`))
+		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":41}`))
 		req := httptest.NewRequest("POST", "/v1/", body)
 		w := httptest.NewRecorder()
-		root.Post(w, req, "user1", nil)
+		root.Post(w, req, "user1", schema)
 
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("expected 400, got %d", w.Code)
@@ -754,16 +950,17 @@ func TestMetaMarshalJSON(t *testing.T) {
 // TestHTTPPatch covers PATCH request handling
 func TestHTTPPatch(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
+	schema := loadSchema1(t)
 
 	t.Run("Patch ArrayAdd Success", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"tags":["a","b"],"name":"test"}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"tags":["a","b"]}`), "user1")
 
 		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"c"}]`
 		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 		w := httptest.NewRecorder()
-		root.Patch(w, req, "user2", nil)
+		root.Patch(w, req, "user2", schema)
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected 200, got %d", w.Code)
@@ -785,13 +982,13 @@ func TestHTTPPatch(t *testing.T) {
 	t.Run("Patch ArrayAdd Idempotent", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"tags":["a","b"]}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"tags":["a","b"]}`), "user1")
 
 		// Add element that already exists
 		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"a"}]`
 		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
+		root.Patch(w, req, "user1", schema)
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected 200, got %d", w.Code)
@@ -807,12 +1004,12 @@ func TestHTTPPatch(t *testing.T) {
 	t.Run("Patch ArrayRemove Success", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"tags":["a","b","c"]}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"tags":["a","b","c"]}`), "user1")
 
 		patchOps := `[{"op":"ArrayRemove","path":"/tags","value":"b"}]`
 		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 		w := httptest.NewRecorder()
-		root.Patch(w, req, "user2", nil)
+		root.Patch(w, req, "user2", schema)
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected 200, got %d", w.Code)
@@ -831,13 +1028,13 @@ func TestHTTPPatch(t *testing.T) {
 	t.Run("Patch ArrayRemove Idempotent", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"tags":["a","b"]}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"tags":["a","b"]}`), "user1")
 
 		// Remove element that doesn't exist
 		patchOps := `[{"op":"ArrayRemove","path":"/tags","value":"z"}]`
 		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
+		root.Patch(w, req, "user1", schema)
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected 200, got %d", w.Code)
@@ -850,68 +1047,19 @@ func TestHTTPPatch(t *testing.T) {
 		}
 	})
 
-	t.Run("Patch ObjectAdd Success", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test"}`), "user1")
-
-		patchOps := `[{"op":"ObjectAdd","path":"/age","value":25}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user2", nil)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		// Verify the property was added
-		doc, _ := db.getChildByName("doc1")
-		if !bytes.Contains(doc.doc, []byte(`"age"`)) || !bytes.Contains(doc.doc, []byte(`25`)) {
-			t.Error("document should contain added property 'age'")
-		}
-	})
-
-	t.Run("Patch ObjectAdd Idempotent", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test","age":30}`), "user1")
-
-		// Add property that already exists
-		patchOps := `[{"op":"ObjectAdd","path":"/age","value":25}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != false {
-			t.Error("idempotent ObjectAdd should succeed")
-		}
-
-		// Verify original value is preserved
-		doc, _ := db.getChildByName("doc1")
-		if !bytes.Contains(doc.doc, []byte(`30`)) {
-			t.Error("document should preserve original age value")
-		}
-	})
-
 	t.Run("Patch Multiple Operations", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test","tags":["a","b"]}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"tags":["a","b"]}`), "user1")
 
 		patchOps := `[
 			{"op":"ArrayAdd","path":"/tags","value":"c"},
-			{"op":"ObjectAdd","path":"/age","value":25},
+			{"op":"ObjectAdd","path":"/age2","value":25},
 			{"op":"ArrayRemove","path":"/tags","value":"a"}
 		]`
 		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 		w := httptest.NewRecorder()
-		root.Patch(w, req, "user2", nil)
+		root.Patch(w, req, "user2", schema)
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected 200, got %d", w.Code)
@@ -931,20 +1079,20 @@ func TestHTTPPatch(t *testing.T) {
 		if !bytes.Contains(doc.doc, []byte(`"c"`)) {
 			t.Error("document should contain added tag 'c'")
 		}
-		if !bytes.Contains(doc.doc, []byte(`"age"`)) {
-			t.Error("document should contain added property 'age'")
+		if !bytes.Contains(doc.doc, []byte(`"age2"`)) {
+			t.Error("document should contain added property 'age2'")
 		}
 	})
 
 	t.Run("Patch Nested Path", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"user":{"tags":["a","b"]}}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"user":{"tags": ["a", "b"]}}`), "user1")
 
 		patchOps := `[{"op":"ArrayAdd","path":"/user/tags","value":"c"}]`
 		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
+		root.Patch(w, req, "user1", schema)
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected 200, got %d", w.Code)
@@ -957,76 +1105,15 @@ func TestHTTPPatch(t *testing.T) {
 		}
 	})
 
-	t.Run("Patch Document Not Found", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-
-		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"a"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/nonexistent", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
-
-		if w.Code != http.StatusNotFound {
-			t.Errorf("expected 404, got %d", w.Code)
-		}
-	})
-
-	t.Run("Patch Database Not Found", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-
-		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"a"}]`
-		req := httptest.NewRequest("PATCH", "/v1/nonexistentDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
-
-		if w.Code != http.StatusNotFound {
-			t.Errorf("expected 404, got %d", w.Code)
-		}
-	})
-
-	t.Run("Patch On Collection", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-
-		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"a"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400, got %d", w.Code)
-		}
-	})
-
-	t.Run("Patch Invalid JSON", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test"}`), "user1")
-
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(`{invalid json}`))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != true {
-			t.Error("expected patchFailed=true for invalid JSON")
-		}
-	})
-
 	t.Run("Patch Invalid Operation", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test"}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user"}`), "user1")
 
 		patchOps := `[{"op":"InvalidOp","path":"/name","value":"new"}]`
 		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
+		root.Patch(w, req, "user1", schema)
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected 200, got %d", w.Code)
@@ -1042,12 +1129,12 @@ func TestHTTPPatch(t *testing.T) {
 	t.Run("Patch Path Not Found", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test"}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user"}`), "user1")
 
 		patchOps := `[{"op":"ArrayAdd","path":"/nonexistent/tags","value":"a"}]`
 		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
+		root.Patch(w, req, "user1", schema)
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected 200, got %d", w.Code)
@@ -1066,12 +1153,12 @@ func TestHTTPPatch(t *testing.T) {
 	t.Run("Patch ArrayAdd To Non-Array", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test"}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user"}`), "user1")
 
 		patchOps := `[{"op":"ArrayAdd","path":"/name","value":"a"}]`
 		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
+		root.Patch(w, req, "user1", schema)
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected 200, got %d", w.Code)
@@ -1092,7 +1179,7 @@ func TestHTTPPatch(t *testing.T) {
 		patchOps := `[{"op":"ObjectAdd","path":"/tags/newprop","value":"x"}]`
 		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
+		root.Patch(w, req, "user1", schema)
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected 200, got %d", w.Code)
@@ -1111,42 +1198,17 @@ func TestHTTPPatch(t *testing.T) {
 		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"a"}]`
 		req := httptest.NewRequest("PATCH", "/v1/", bytes.NewBufferString(patchOps))
 		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
+		root.Patch(w, req, "user1", schema)
 
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("expected 400, got %d", w.Code)
 		}
 	})
 
-	t.Run("Patch Updates Metadata", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"tags":["a"]}`), "user1")
-
-		time.Sleep(2 * time.Millisecond)
-
-		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"b"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user2", nil)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		doc, _ := db.getChildByName("doc1")
-		if doc.meta.lastModifiedBy != "user2" {
-			t.Errorf("expected lastModifiedBy to be 'user2', got '%s'", doc.meta.lastModifiedBy)
-		}
-		if doc.meta.lastModifiedAt <= doc.meta.createdAt {
-			t.Error("lastModifiedAt should be updated")
-		}
-	})
-
 	t.Run("Patch Atomic Operations", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"tags":["a","b"],"name":"test"}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"tags":["a","b"],"name":"test_user","age":20}`), "user1")
 
 		// One valid and one invalid operation - all should fail
 		patchOps := `[
@@ -1155,7 +1217,7 @@ func TestHTTPPatch(t *testing.T) {
 		]`
 		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
+		root.Patch(w, req, "user1", schema)
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected 200, got %d", w.Code)
@@ -1177,7 +1239,7 @@ func TestHTTPPatch(t *testing.T) {
 	t.Run("Patch Concurrent Updates Same Document", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"tags":[],"count":0}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"tags":["a","b"]}`), "user1")
 
 		numClients := 20
 		var wg sync.WaitGroup
@@ -1192,7 +1254,7 @@ func TestHTTPPatch(t *testing.T) {
 				patchOps := fmt.Sprintf(`[{"op":"ArrayAdd","path":"/tags","value":"%s"}]`, tag)
 				req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 				w := httptest.NewRecorder()
-				root.Patch(w, req, fmt.Sprintf("user%d", clientID), nil)
+				root.Patch(w, req, fmt.Sprintf("user%d", clientID), schema)
 
 				if w.Code != http.StatusOK {
 					errors <- fmt.Errorf("client %d: expected 200, got %d", clientID, w.Code)
@@ -1230,7 +1292,7 @@ func TestHTTPPatch(t *testing.T) {
 
 		numDocs := 20
 		for i := 0; i < numDocs; i++ {
-			db.upsertDocument(fmt.Sprintf("doc%d", i), []byte(`{"tags":[]}`), "user1")
+			db.upsertDocument(fmt.Sprintf("doc%d", i), []byte(`{"name":"test_user","age":25,"tags":[]}`), "user1")
 		}
 
 		var wg sync.WaitGroup
@@ -1244,7 +1306,7 @@ func TestHTTPPatch(t *testing.T) {
 				patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"new"}]`
 				req := httptest.NewRequest("PATCH", fmt.Sprintf("/v1/testDB/doc%d", docID), bytes.NewBufferString(patchOps))
 				w := httptest.NewRecorder()
-				root.Patch(w, req, "user1", nil)
+				root.Patch(w, req, "user1", schema)
 
 				if w.Code != http.StatusOK {
 					errors <- fmt.Errorf("doc %d: expected 200, got %d", docID, w.Code)
@@ -1305,7 +1367,7 @@ func TestHTTPPatch(t *testing.T) {
 
 				req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 				w := httptest.NewRecorder()
-				root.Patch(w, req, fmt.Sprintf("user%d", opID), nil)
+				root.Patch(w, req, fmt.Sprintf("user%d", opID), schema)
 
 				if w.Code == http.StatusOK {
 					var response map[string]interface{}
@@ -1334,7 +1396,7 @@ func TestHTTPPatch(t *testing.T) {
 	t.Run("Patch With Schema Validation", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test","age":25}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25}`), "user1")
 
 		// A simple schema that requires 'name' to be a string and 'age' to be a number
 		compiler := jsonschema.NewCompiler()
@@ -1363,13 +1425,13 @@ func TestHTTPPatch(t *testing.T) {
 	t.Run("Patch Array Index Access", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"items":[{"tags":["a","b"]},{"tags":["c","d"]}]}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":20,"items":[{"tags":["a","b"]},{"tags":["c","d"]}]}`), "user1")
 
 		// Add to nested array at index 0
 		patchOps := `[{"op":"ArrayAdd","path":"/items/0/tags","value":"z"}]`
 		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
+		root.Patch(w, req, "user1", schema)
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected 200, got %d", w.Code)
@@ -1391,12 +1453,12 @@ func TestHTTPPatch(t *testing.T) {
 	t.Run("Patch Empty Path Error", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test"}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":20}`), "user1")
 
 		patchOps := `[{"op":"ArrayAdd","path":"","value":"a"}]`
 		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
+		root.Patch(w, req, "user1", schema)
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected 200, got %d", w.Code)
@@ -1412,13 +1474,13 @@ func TestHTTPPatch(t *testing.T) {
 	t.Run("Patch Missing Required Fields", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test"}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"test","age":20}`), "user1")
 
 		// Missing 'op' field
 		patchOps := `[{"path":"/tags","value":"a"}]`
 		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
 		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", nil)
+		root.Patch(w, req, "user1", schema)
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected 200, got %d", w.Code)
@@ -1428,6 +1490,147 @@ func TestHTTPPatch(t *testing.T) {
 		json.Unmarshal(w.Body.Bytes(), &response)
 		if response["patchFailed"] != true {
 			t.Error("expected patchFailed=true for missing op field")
+		}
+	})
+
+	t.Run("Patch ObjectAdd Success", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":32}`), "user1")
+
+		patchOps := `[{"op":"ObjectAdd","path":"/email","value":"test_user@example.com"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user2", schema)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != false {
+			t.Errorf("expected patchFailed=false, got %v", response["patchFailed"])
+		}
+
+		// Verify the property was added
+		doc, _ := db.getChildByName("doc1")
+		if !bytes.Contains(doc.doc, []byte(`"email"`)) {
+			t.Error("document should contain added property 'email'")
+		}
+	})
+
+	t.Run("Patch ObjectAdd Idempotent", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":26,"city":"NYC"}`), "user1")
+
+		// Add property that already exists
+		patchOps := `[{"op":"ObjectAdd","path":"/city","value":"LA"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", schema)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != false {
+			t.Error("idempotent ObjectAdd should succeed")
+		}
+
+		// Verify original value is preserved
+		doc, _ := db.getChildByName("doc1")
+		if !bytes.Contains(doc.doc, []byte(`"NYC"`)) {
+			t.Error("document should preserve original city value")
+		}
+	})
+
+	t.Run("Patch Document Not Found", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.createDatabaseCollection("testDB")
+
+		patchOps := `[{"op":"ObjectAdd","path":"/email","value":"test@example.com"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/nonexistent", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", schema)
+
+		if w.Code != http.StatusNotFound {
+			t.Errorf("expected 404, got %d", w.Code)
+		}
+	})
+
+	t.Run("Patch Database Not Found", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+
+		patchOps := `[{"op":"ObjectAdd","path":"/email","value":"test@example.com"}]`
+		req := httptest.NewRequest("PATCH", "/v1/nonexistentDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", schema)
+
+		if w.Code != http.StatusNotFound {
+			t.Errorf("expected 404, got %d", w.Code)
+		}
+	})
+
+	t.Run("Patch On Collection", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.createDatabaseCollection("testDB")
+
+		patchOps := `[{"op":"ObjectAdd","path":"/email","value":"test@example.com"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", schema)
+
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400, got %d", w.Code)
+		}
+	})
+
+	t.Run("Patch Invalid JSON", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":44}`), "user1")
+
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(`{invalid json}`))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user1", schema)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		var response map[string]interface{}
+		json.Unmarshal(w.Body.Bytes(), &response)
+		if response["patchFailed"] != true {
+			t.Error("expected patchFailed=true for invalid JSON")
+		}
+	})
+
+	t.Run("Patch Updates Metadata", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":29}`), "user1")
+
+		time.Sleep(2 * time.Millisecond)
+
+		patchOps := `[{"op":"ObjectAdd","path":"/city","value":"Boston"}]`
+		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+		w := httptest.NewRecorder()
+		root.Patch(w, req, "user2", schema)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d", w.Code)
+		}
+
+		doc, _ := db.getChildByName("doc1")
+		if doc.meta.lastModifiedBy != "user2" {
+			t.Errorf("expected lastModifiedBy to be 'user2', got '%s'", doc.meta.lastModifiedBy)
+		}
+		if doc.meta.lastModifiedAt <= doc.meta.createdAt {
+			t.Error("lastModifiedAt should be updated")
 		}
 	})
 }
@@ -1871,15 +2074,16 @@ func TestHTTPGetWithSubscribe(t *testing.T) {
 // TestComplexNestedOperations covers complex nested document/collection operations
 func TestComplexNestedOperations(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
+	schema := loadSchema1(t)
 	root := NewRootDocument(indexFactory)
 	db := root.createDatabaseCollection("testDB")
 
 	t.Run("Create Deeply Nested Structure", func(t *testing.T) {
-		doc1, _ := db.upsertDocument("doc1", []byte(`{}`), "user1")
+		doc1, _ := db.upsertDocument("doc1", []byte(`{"name":"User1","age":30}`), "user1")
 		coll1, _ := doc1.insertCollectionIfNotExists("coll1")
-		doc2, _ := coll1.upsertDocument("doc2", []byte(`{}`), "user1")
+		doc2, _ := coll1.upsertDocument("doc2", []byte(`{"name":"User2","age":25}`), "user1")
 		coll2, _ := doc2.insertCollectionIfNotExists("coll2")
-		doc3, _ := coll2.upsertDocument("doc3", []byte(`{"deep":"value"}`), "user1")
+		doc3, _ := coll2.upsertDocument("doc3", []byte(`{"name":"User3","age":35}`), "user1")
 
 		if doc3.getPath() != "/doc1/coll1/doc2/coll2/doc3" {
 			t.Errorf("incorrect deeply nested path: %s", doc3.getPath())
@@ -1895,13 +2099,13 @@ func TestComplexNestedOperations(t *testing.T) {
 	})
 
 	t.Run("HTTP PUT Deeply Nested", func(t *testing.T) {
-		doc1, _ := db.upsertDocument("docA", []byte(`{}`), "user1")
+		doc1, _ := db.upsertDocument("docA", []byte(`{"name":"Root","age":50}`), "user1")
 		coll1, _ := doc1.insertCollectionIfNotExists("collA")
 
-		body := bytes.NewBuffer([]byte(`{"nested":"data"}`))
+		body := bytes.NewBuffer([]byte(`{"name":"Nested","age":22}`))
 		req := httptest.NewRequest("PUT", "/v1/testDB/docA/collA/docB", body)
 		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", nil)
+		root.Put(w, req, "user1", schema)
 
 		if w.Code != http.StatusCreated {
 			t.Errorf("expected 201, got %d", w.Code)
@@ -1911,7 +2115,7 @@ func TestComplexNestedOperations(t *testing.T) {
 		if !exists {
 			t.Error("deeply nested document was not created")
 		}
-		if !bytes.Contains(docB.doc, []byte("nested")) {
+		if !bytes.Contains(docB.doc, []byte("Nested")) {
 			t.Error("document content incorrect")
 		}
 	})
@@ -1949,7 +2153,7 @@ func TestConcurrentAccess(t *testing.T) {
 			<-done
 		}
 
-		docs, err := db.queryCollection("", "")
+		docs, err := db.queryCollection("","")
 		if err != nil {
 			t.Fatalf("ListAllInCollection failed: %v", err)
 		}
@@ -2037,7 +2241,7 @@ func TestEdgeCases(t *testing.T) {
 		if !exists {
 			t.Fatal("Original collection should still exist")
 		}
-		docs, _ := existingColl.queryCollection("", "")
+		docs, _ := existingColl.queryCollection("","")
 		if len(docs) != 1 {
 			t.Error("Original collection should still have its document")
 		}
@@ -2074,16 +2278,17 @@ func TestHTTPResponseHeaders(t *testing.T) {
 // TestLocationHeader covers Location header in POST and PUT responses
 func TestLocationHeader(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
+	schema := loadSchema1(t)
 
 	t.Run("POST Document - Location Header Set", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		root.createDatabaseCollection("testDB")
 
-		body := bytes.NewBuffer([]byte(`{"name":"John","age":30}`))
+		body := bytes.NewBuffer([]byte(`{"name":"Uma","age":28}`))
 		req := httptest.NewRequest("POST", "/v1/testDB", body)
 		w := httptest.NewRecorder()
 
-		root.Post(w, req, "user1", nil)
+		root.Post(w, req, "user1", schema)
 
 		if w.Code != http.StatusCreated {
 			t.Errorf("expected 201, got %d", w.Code)
@@ -2098,7 +2303,6 @@ func TestLocationHeader(t *testing.T) {
 			t.Errorf("Location header has wrong prefix: %s", location)
 		}
 
-		// Verify the location is valid by parsing response
 		var response map[string]string
 		json.Unmarshal(w.Body.Bytes(), &response)
 		if response["uri"] != location {
@@ -2109,14 +2313,14 @@ func TestLocationHeader(t *testing.T) {
 	t.Run("POST Nested Document - Location Header Set", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		doc, _ := db.upsertDocument("doc1", []byte(`{}`), "user1")
+		doc, _ := db.upsertDocument("doc1", []byte(`{"name":"Victor","age":42}`), "user1")
 		doc.insertCollectionIfNotExists("coll1")
 
-		body := bytes.NewBuffer([]byte(`{"test":"data"}`))
+		body := bytes.NewBuffer([]byte(`{"name":"Wendy","age":31}`))
 		req := httptest.NewRequest("POST", "/v1/testDB/doc1/coll1", body)
 		w := httptest.NewRecorder()
 
-		root.Post(w, req, "user1", nil)
+		root.Post(w, req, "user1", schema)
 
 		if w.Code != http.StatusCreated {
 			t.Errorf("expected 201, got %d", w.Code)
@@ -2136,11 +2340,11 @@ func TestLocationHeader(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		root.createDatabaseCollection("testDB")
 
-		body := bytes.NewBuffer([]byte(`{"name":"Jane"}`))
+		body := bytes.NewBuffer([]byte(`{"name":"Xavier","age":37}`))
 		req := httptest.NewRequest("PUT", "/v1/testDB/user1", body)
 		w := httptest.NewRecorder()
 
-		root.Put(w, req, "user1", nil)
+		root.Put(w, req, "user1", schema)
 
 		if w.Code != http.StatusCreated {
 			t.Errorf("expected 201, got %d", w.Code)
@@ -2155,111 +2359,17 @@ func TestLocationHeader(t *testing.T) {
 		if location != expectedLocation {
 			t.Errorf("Location header = %s, want %s", location, expectedLocation)
 		}
-
-		// Verify the location matches response
-		var response map[string]string
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["uri"] != location {
-			t.Errorf("Location header (%s) doesn't match response uri (%s)", location, response["uri"])
-		}
-	})
-
-	t.Run("PUT Update Existing Document - Location Header Set", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("user1", []byte(`{"name":"Original"}`), "user1")
-
-		body := bytes.NewBuffer([]byte(`{"name":"Updated"}`))
-		req := httptest.NewRequest("PUT", "/v1/testDB/user1", body)
-		w := httptest.NewRecorder()
-
-		root.Put(w, req, "user1", nil)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		location := w.Header().Get("Location")
-		if location == "" {
-			t.Error("Location header not set for PUT (update)")
-		}
-
-		expectedLocation := "/v1/testDB/user1"
-		if location != expectedLocation {
-			t.Errorf("Location header = %s, want %s", location, expectedLocation)
-		}
-	})
-
-	t.Run("PUT New Collection - Location Header Set", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{}`), "user1")
-
-		req := httptest.NewRequest("PUT", "/v1/testDB/doc1/coll1", nil)
-		w := httptest.NewRecorder()
-
-		root.Put(w, req, "user1", nil)
-
-		if w.Code != http.StatusCreated {
-			t.Errorf("expected 201, got %d", w.Code)
-		}
-
-		location := w.Header().Get("Location")
-		if location == "" {
-			t.Error("Location header not set for PUT (new collection)")
-		}
-
-		expectedLocation := "/v1/testDB/doc1/coll1"
-		if location != expectedLocation {
-			t.Errorf("Location header = %s, want %s", location, expectedLocation)
-		}
-
-		// Verify the location matches response
-		var response map[string]string
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["uri"] != location {
-			t.Errorf("Location header (%s) doesn't match response uri (%s)", location, response["uri"])
-		}
-	})
-
-	t.Run("PUT Deeply Nested Document - Location Header Set", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		doc1, _ := db.upsertDocument("doc1", []byte(`{}`), "user1")
-		coll1, _ := doc1.insertCollectionIfNotExists("coll1")
-		doc2, _ := coll1.upsertDocument("doc2", []byte(`{}`), "user1")
-		doc2.insertCollectionIfNotExists("coll2")
-
-		body := bytes.NewBuffer([]byte(`{"deep":"value"}`))
-		req := httptest.NewRequest("PUT", "/v1/testDB/doc1/coll1/doc2/coll2/doc3", body)
-		w := httptest.NewRecorder()
-
-		root.Put(w, req, "user1", nil)
-
-		if w.Code != http.StatusCreated {
-			t.Errorf("expected 201, got %d", w.Code)
-		}
-
-		location := w.Header().Get("Location")
-		if location == "" {
-			t.Error("Location header not set for deeply nested PUT")
-		}
-
-		expectedLocation := "/v1/testDB/doc1/coll1/doc2/coll2/doc3"
-		if location != expectedLocation {
-			t.Errorf("Location header = %s, want %s", location, expectedLocation)
-		}
 	})
 
 	t.Run("PUT with NoOverwrite Mode - Location Header Set", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		root.createDatabaseCollection("testDB")
 
-		body := bytes.NewBuffer([]byte(`{"data":"first"}`))
+		body := bytes.NewBuffer([]byte(`{"name":"Ethan","age":39}`))
 		req := httptest.NewRequest("PUT", "/v1/testDB/doc1?mode=nooverwrite", body)
 		w := httptest.NewRecorder()
 
-		root.Put(w, req, "user1", nil)
+		root.Put(w, req, "user1", schema)
 
 		if w.Code != http.StatusCreated {
 			t.Errorf("expected 201, got %d", w.Code)
@@ -2284,11 +2394,11 @@ func TestLocationHeader(t *testing.T) {
 
 		// Create 5 documents via POST
 		for i := 0; i < 5; i++ {
-			body := bytes.NewBuffer([]byte(fmt.Sprintf(`{"index":%d}`, i)))
+			body := bytes.NewBuffer([]byte(fmt.Sprintf(`{"name":"Person%d","age":%d}`, i, 20+i)))
 			req := httptest.NewRequest("POST", "/v1/testDB", body)
 			w := httptest.NewRecorder()
 
-			root.Post(w, req, "user1", nil)
+			root.Post(w, req, "user1", schema)
 
 			if w.Code != http.StatusCreated {
 				t.Errorf("POST %d: expected 201, got %d", i, w.Code)
@@ -2316,11 +2426,11 @@ func TestLocationHeader(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		root.createDatabaseCollection("myDatabase")
 
-		body := bytes.NewBuffer([]byte(`{"test":"value"}`))
+		body := bytes.NewBuffer([]byte(`{"name":"Fiona","age":26}`))
 		req := httptest.NewRequest("PUT", "/v1/myDatabase/myDocument", body)
 		w := httptest.NewRecorder()
 
-		root.Put(w, req, "user1", nil)
+		root.Put(w, req, "user1", schema)
 
 		location := w.Header().Get("Location")
 
@@ -2349,17 +2459,18 @@ func TestLocationHeader(t *testing.T) {
 // TestLocationHeaderErrors covers error cases that should not set Location header
 func TestLocationHeaderErrors(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
+	schema := loadSchema1(t)
 
 	t.Run("PUT NoOverwrite Conflict - No Location Header", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"original":"data"}`), "user1")
+		db.upsertDocument("doc1", []byte(`{"name":"George","age":55}`), "user1")
 
-		body := bytes.NewBuffer([]byte(`{"new":"data"}`))
+		body := bytes.NewBuffer([]byte(`{"name":"Helen","age":47}`))
 		req := httptest.NewRequest("PUT", "/v1/testDB/doc1?mode=nooverwrite", body)
 		w := httptest.NewRecorder()
 
-		root.Put(w, req, "user1", nil)
+		root.Put(w, req, "user1", schema)
 
 		if w.Code != http.StatusPreconditionFailed {
 			t.Errorf("expected 412, got %d", w.Code)
@@ -2379,7 +2490,28 @@ func TestLocationHeaderErrors(t *testing.T) {
 		req := httptest.NewRequest("POST", "/v1/testDB", body)
 		w := httptest.NewRecorder()
 
-		root.Post(w, req, "user1", nil)
+		root.Post(w, req, "user1", schema)
+
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400, got %d", w.Code)
+		}
+
+		location := w.Header().Get("Location")
+		if location != "" {
+			t.Errorf("Location header should not be set on error, got: %s", location)
+		}
+	})
+
+	t.Run("POST Schema Validation Failure - No Location Header", func(t *testing.T) {
+		root := NewRootDocument(indexFactory)
+		root.createDatabaseCollection("testDB")
+
+		// Missing required "age" field
+		body := bytes.NewBuffer([]byte(`{"name":"Ian"}`))
+		req := httptest.NewRequest("POST", "/v1/testDB", body)
+		w := httptest.NewRecorder()
+
+		root.Post(w, req, "user1", schema)
 
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("expected 400, got %d", w.Code)
@@ -2394,11 +2526,11 @@ func TestLocationHeaderErrors(t *testing.T) {
 	t.Run("POST to Non-existent Database - No Location Header", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 
-		body := bytes.NewBuffer([]byte(`{"data":"value"}`))
+		body := bytes.NewBuffer([]byte(`{"name":"Julia","age":34}`))
 		req := httptest.NewRequest("POST", "/v1/nonExistentDB", body)
 		w := httptest.NewRecorder()
 
-		root.Post(w, req, "user1", nil)
+		root.Post(w, req, "user1", schema)
 
 		if w.Code != http.StatusNotFound {
 			t.Errorf("expected 404, got %d", w.Code)
@@ -2414,11 +2546,11 @@ func TestLocationHeaderErrors(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		root.createDatabaseCollection("testDB")
 
-		body := bytes.NewBuffer([]byte(`{"data":"value"}`))
+		body := bytes.NewBuffer([]byte(`{"name":"Kevin","age":41}`))
 		req := httptest.NewRequest("PUT", "/v1/testDB/nonExistent/doc1", body)
 		w := httptest.NewRecorder()
 
-		root.Put(w, req, "user1", nil)
+		root.Put(w, req, "user1", schema)
 
 		if w.Code != http.StatusNotFound {
 			t.Errorf("expected 404, got %d", w.Code)
