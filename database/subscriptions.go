@@ -271,16 +271,22 @@ func (sh *SubscriptionHandler) BroadcastUpdate(docPath string, doc *Document, pa
 
 	// Send to document subscribers.
 	docSubCount := len(sh.docSubscribers[docPath])
-	sh.sendToSubscribers(sh.docSubscribers[docPath], ev, doc)
+	for _, sub := range sh.docSubscribers[docPath] {
+		select {
+		case sub.ch <- ev:
+			// Successfully sent
+		default:
+			slog.Warn("Subscriber channel full, dropping event", "eventType", ev.eventType, "eventID", ev.id)
+		}
+	}
 	slog.Debug("Sent to document subscribers", "docPath", docPath, "count", docSubCount)
 
 	// Send to collection subscribers, which is the parent collection.
 	// Only send to subscribers of the specific collection instance that contains this document.
 	collectionPath := getParentPath(docPath)
 	if collectionPath != "" && parentCollection != nil {
-		collSubCount := len(sh.collectionSubscribers[collectionPath])
+		sentCount := 0
 		for _, sub := range sh.collectionSubscribers[collectionPath] {
-			// Only send if subscribed to this specific collection instance
 			if sub.instance != parentCollection {
 				slog.Debug("Skipping collection subscriber - different instance",
 					"subscribed_instance", fmt.Sprintf("%p", sub.instance),
@@ -290,12 +296,13 @@ func (sh *SubscriptionHandler) BroadcastUpdate(docPath string, doc *Document, pa
 
 			select {
 			case sub.ch <- ev:
-				// Successfully sent
+				sentCount++
 			default:
 				slog.Warn("Subscriber channel full, dropping event", "eventType", ev.eventType, "eventID", ev.id)
 			}
 		}
-		slog.Debug("Sent to collection subscribers", "collectionPath", collectionPath, "count", collSubCount)
+		slog.Debug("Sent to collection subscribers", "collectionPath", collectionPath, 
+			"totalSubs", len(sh.collectionSubscribers[collectionPath]), "sent", sentCount)
 	}
 
 	slog.Info("BroadcastUpdate completed", "docPath", docPath, "collectionPath", collectionPath, "eventID", ev.id)
@@ -326,7 +333,7 @@ func (sh *SubscriptionHandler) BroadcastDelete(docPath string, parentCollection 
 	sh.subscribersMtx.Lock()
 	defer sh.subscribersMtx.Unlock()
 
-	// Send to document subscribers (all subscribers at this path).
+	// Send to document subscribers
 	docSubCount := len(sh.docSubscribers[docPath])
 	for _, sub := range sh.docSubscribers[docPath] {
 		select {
@@ -342,9 +349,8 @@ func (sh *SubscriptionHandler) BroadcastDelete(docPath string, parentCollection 
 	// Only send to subscribers of the specific collection instance.
 	collectionPath := getParentPath(docPath)
 	if collectionPath != "" && parentCollection != nil {
-		collSubCount := len(sh.collectionSubscribers[collectionPath])
+		sentCount := 0
 		for _, sub := range sh.collectionSubscribers[collectionPath] {
-			// Only send if subscribed to this specific collection instance
 			if sub.instance != parentCollection {
 				slog.Debug("Skipping collection subscriber - different instance",
 					"subscribed_instance", fmt.Sprintf("%p", sub.instance),
@@ -354,12 +360,13 @@ func (sh *SubscriptionHandler) BroadcastDelete(docPath string, parentCollection 
 
 			select {
 			case sub.ch <- ev:
-				// Successfully sent
+				sentCount++
 			default:
 				slog.Warn("Subscriber channel full, dropping event", "eventType", ev.eventType, "eventID", ev.id)
 			}
 		}
-		slog.Debug("Sent to collection subscribers", "collectionPath", collectionPath, "count", collSubCount)
+		slog.Debug("Sent to collection subscribers", "collectionPath", collectionPath,
+			"totalSubs", len(sh.collectionSubscribers[collectionPath]), "sent", sentCount)
 	}
 
 	slog.Info("BroadcastDelete completed", "docPath", docPath, "collectionPath", collectionPath, "eventID", ev.id)
