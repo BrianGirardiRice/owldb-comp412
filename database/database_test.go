@@ -16,6 +16,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
+// loadSchema1 loads a JSON schema from a test file for validating documents.
 func loadSchema1(t *testing.T) *jsonschema.Schema {
 	t.Helper()
 	compiler := jsonschema.NewCompiler()
@@ -26,16 +27,20 @@ func loadSchema1(t *testing.T) *jsonschema.Schema {
 	return schema
 }
 
-// === simpleMapIndex - Test Implementation ===
+// simpleMapIndex is a thread-safe in-memory map that implements DBIndex.
 type simpleMapIndex[K comparable, V any] struct {
 	mtx sync.RWMutex
 	m   map[K]V
 }
 
+// newSimpleMapIndex creates a new empty simpleMapIndex.
 func newSimpleMapIndex[K comparable, V any]() *simpleMapIndex[K, V] {
 	return &simpleMapIndex[K, V]{m: make(map[K]V)}
 }
 
+// Upsert inserts or updates a value in the index using the provided callback.
+//
+// Returns true if the operation succeeded, or an error if the callback failed.
 func (s *simpleMapIndex[K, V]) Upsert(
 	key K,
 	onUpsert func(key K, currValue V, exists bool) (newValue V, err error),
@@ -52,6 +57,9 @@ func (s *simpleMapIndex[K, V]) Upsert(
 	return true, nil
 }
 
+// Remove deletes a key from the index and optionally calls a callback.
+//
+// Returns the removed value, a boolean indicating success, and an error if any.
 func (s *simpleMapIndex[K, V]) Remove(
 	key K,
 	onRemove func(key K, currValue V) (err error),
@@ -74,6 +82,7 @@ func (s *simpleMapIndex[K, V]) Remove(
 	return curr, true, nil
 }
 
+// Find retrieves a value by key. Returns the value and true if found.
 func (s *simpleMapIndex[K, V]) Find(key K) (foundValue V, found bool) {
 	s.mtx.RLock()
 	defer s.mtx.RUnlock()
@@ -81,6 +90,8 @@ func (s *simpleMapIndex[K, V]) Find(key K) (foundValue V, found bool) {
 	return v, ok
 }
 
+// Query returns a sequence of key-value pairs between start and end.
+// Supports cancellation via context.
 func (s *simpleMapIndex[K, V]) Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error) {
 	select {
 	case <-ctx.Done():
@@ -132,6 +143,7 @@ func (s *simpleMapIndex[K, V]) Query(ctx context.Context, start K, end K) (iter.
 	return seq, nil
 }
 
+// mustMarshal serializes a value to JSON and panics on failure.
 func mustMarshal(v any) []byte {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -140,18 +152,22 @@ func mustMarshal(v any) []byte {
 	return b
 }
 
+// SimpleMapIndexFactory creates new simpleMapIndex instances for documents or collections.
 type SimpleMapIndexFactory struct{}
 
+// NewDocumentIndex creates a new document index.
 func (f *SimpleMapIndexFactory) NewDocumentIndex() DBIndex[string, *Document] {
 	return newSimpleMapIndex[string, *Document]()
 }
 
+// NewCollectionIndex creates a new collection index.
 func (f *SimpleMapIndexFactory) NewCollectionIndex() DBIndex[string, *Collection] {
 	return newSimpleMapIndex[string, *Collection]()
 }
 
 // ========== CORE FUNCTIONALITY TESTS ==========
 
+// TestRootDocument ensures basic database creation, retrieval, and deletion.
 func TestRootDocument(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	root := NewRootDocument(indexFactory)
@@ -182,6 +198,7 @@ func TestRootDocument(t *testing.T) {
 	}
 }
 
+// TestCollection validates creating, updating, querying, and deleting documents.
 func TestCollection(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	root := NewRootDocument(indexFactory)
@@ -226,6 +243,7 @@ func TestCollection(t *testing.T) {
 	}
 }
 
+// TestDocument checks document metadata, nested collections, and JSON marshaling.
 func TestDocument(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	doc := newDocument("/doc1", []byte(`{"initial":"data"}`), "creator", indexFactory)
@@ -272,6 +290,7 @@ func TestDocument(t *testing.T) {
 	}
 }
 
+// TestTraversal ensures proper path traversal through collections and documents.
 func TestTraversal(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	root := NewRootDocument(indexFactory)
@@ -309,6 +328,7 @@ func TestTraversal(t *testing.T) {
 
 // ========== HTTP OPERATION TESTS ==========
 
+// TestHTTPOperations covers GET, PUT, POST, and DELETE operations.
 func TestHTTPOperations(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	schema := loadSchema1(t)
@@ -589,6 +609,7 @@ func TestHTTPOperations(t *testing.T) {
 	}
 }
 
+// TestHTTPPatch tests PATCH operations, including array and object modifications.
 func TestHTTPPatch(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	schema := loadSchema1(t)
@@ -723,6 +744,7 @@ func TestHTTPPatch(t *testing.T) {
 	}
 }
 
+// TestPatchConcurrency ensures PATCH operations are thread-safe under multiple clients.
 func TestPatchConcurrency(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	schema := loadSchema1(t)
@@ -776,6 +798,7 @@ func TestPatchConcurrency(t *testing.T) {
 
 // ========== CONCURRENCY TESTS ==========
 
+// TestConcurrentAccess validates simultaneous document inserts.
 func TestConcurrentAccess(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	root := NewRootDocument(indexFactory)
@@ -803,6 +826,7 @@ func TestConcurrentAccess(t *testing.T) {
 
 // ========== SSE/SUBSCRIPTION TESTS ==========
 
+// TestSSEBasicFunctionality tests server-sent events for document and collection changes.
 func TestSSEBasicFunctionality(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	root := NewRootDocument(indexFactory)
@@ -898,6 +922,7 @@ func TestSSEBasicFunctionality(t *testing.T) {
 	})
 }
 
+// TestSSEInstanceTracking ensures events are only sent for the correct instances.
 func TestSSEInstanceTracking(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 
@@ -949,6 +974,7 @@ func TestSSEInstanceTracking(t *testing.T) {
 	})
 }
 
+// TestSSEInitialState verifies initial document/collection state is sent to subscribers.
 func TestSSEInitialState(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 
@@ -1036,6 +1062,7 @@ func TestSSEInitialState(t *testing.T) {
 	}
 }
 
+// TestSSEMultipleSubscribers tests broadcasting events to multiple subscribers.
 func TestSSEMultipleSubscribers(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	sh := NewSubscriptionHandler()
@@ -1069,6 +1096,7 @@ func TestSSEMultipleSubscribers(t *testing.T) {
 	}
 }
 
+// TestSSEConcurrentSubscribers ensures concurrent subscription updates work correctly.
 func TestSSEConcurrentSubscribers(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	sh := NewSubscriptionHandler()
@@ -1108,6 +1136,7 @@ func TestSSEConcurrentSubscribers(t *testing.T) {
 	wg.Wait()
 }
 
+// TestSSEHelperFunctions validates helper functions like event IDs and parent paths.
 func TestSSEHelperFunctions(t *testing.T) {
 	t.Run("NextEventID Uniqueness", func(t *testing.T) {
 		sh := NewSubscriptionHandler()
@@ -1170,6 +1199,7 @@ func TestSSEHelperFunctions(t *testing.T) {
 	})
 }
 
+// TestSSESubscriberCleanup ensures subscribers are properly removed and channels closed.
 func TestSSESubscriberCleanup(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 
@@ -1224,6 +1254,8 @@ func TestSSESubscriberCleanup(t *testing.T) {
 	})
 }
 
+// TestSSEDeleteBroadcasting verifies that deleting a document or a collection
+// triggers Server-Sent Events (SSE) to all subscribed channels.
 func TestSSEDeleteBroadcasting(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	root := NewRootDocument(indexFactory)
@@ -1290,6 +1322,7 @@ func TestSSEDeleteBroadcasting(t *testing.T) {
 
 // ========== EDGE CASES ==========
 
+// TestEdgeCases covers uncommon or boundary cases for documents and collections.
 func TestEdgeCases(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 
