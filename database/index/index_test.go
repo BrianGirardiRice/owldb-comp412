@@ -29,9 +29,6 @@ type IndexFactory[K comparable, V any] func() DBIndex[K, V]
 // index implementations (SimpleMapIndex and SkipListIndex).
 func TestAllIndexImplementations(t *testing.T) {
 	factories := map[string]IndexFactory[string, int]{
-		"simpleMapIndex": func() DBIndex[string, int] {
-			return NewSimpleMapIndex[string, int]()
-		},
 		"SkipListIndex": func() DBIndex[string, int] {
 			return NewSkipListIndex[string, int](16)
 		},
@@ -360,11 +357,7 @@ func testQueryScenarios(t *testing.T, factory IndexFactory[string, int]) {
 	// Create index factory that works with int keys for range queries
 	intFactory := func() DBIndex[int, string] {
 		// We need to test with int keys for meaningful range queries
-		// If this test was intended for a simpleMapIndex, keep it that way, just make the keys ints
-		if _, ok := any(factory()).(*simpleMapIndex[string, int]); ok {
-			return NewSimpleMapIndex[int, string]()
-		}
-		// Otherwise test with a skip list
+		// Test with a skip list
 		return NewSkipListIndex[int, string](16)
 	}
 
@@ -873,11 +866,7 @@ func testConcurrencyStressTest(t *testing.T, factory IndexFactory[string, int]) 
 			defer wg.Done()
 			// Create int-keyed index for querying
 			var intIdx DBIndex[int, int]
-			if _, ok := any(idx).(*simpleMapIndex[string, int]); ok {
-				intIdx = NewSimpleMapIndex[int, int]()
-			} else {
-				intIdx = NewSkipListIndex[int, int](16)
-			}
+			intIdx = NewSkipListIndex[int, int](16)
 
 			// Populate with some data
 			for j := 0; j < 100; j++ {

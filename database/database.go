@@ -33,8 +33,8 @@ import (
 // This enables dependency injection - the concrete index implementation
 // is provided by the caller, main, rather than hardcoded here.
 type indexFactory interface {
-	NewDocumentIndex() DBIndex[string, *Document]
-	NewCollectionIndex() DBIndex[string, *Collection]
+	NewDocumentIndex() DBIndex[string, *Document]     // Creates an index for documents
+	NewCollectionIndex() DBIndex[string, *Collection] // Creates an index for collections
 }
 
 // DBIndex defines the interface used by the databsae to manage indexed data.
@@ -42,9 +42,18 @@ type indexFactory interface {
 // It is dependency-injected so different index implementations can be used
 // without changing database logic.
 type DBIndex[K cmp.Ordered, V any] interface {
+	// Upsert inserts a new value or updates an existing one atomically.
+	// The callback receives the current value (if any) and returns the new
+	// value
 	Upsert(key K, onUpsert func(key K, currValue V, exists bool) (newValue V, err error)) (updated bool, err error)
+	// Remove deletes the value for a key, invoking a callback with the removed
+	// value. Returns the removed value, a boolean indicating if a value was
+	// removed, and an error.
 	Remove(key K, onRemove func(key K, currValue V) (err error)) (removedValue V, removed bool, err error)
+	// Find looks up a value by key. Returns the value and whether it was found.
 	Find(key K) (foundValue V, found bool)
+	// Query returns a sequence of key-value pairs within the range [start, end].
+	// Useful for iterating or range queries.
 	Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error)
 }
 
@@ -591,12 +600,21 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 //
 // Returns the updated document and a boolean indicating if the operation failed.
 func patchDocument(w http.ResponseWriter, parentCollection *Collection, documentName string, databaseName string, operations []patchOperation, schema *jsonschema.Schema, username string) (*Document, bool) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json")
+
 	var documentPath string
+
+	// If this is set, do not return a response — we're dealing with it in the handler.
+	skipResponse := false
 
 	// Use the index's Upsert with onUpsert callback for atomic modification
 	_, err := parentCollection.index.Upsert(documentName, func(key string, currDoc *Document, exists bool) (*Document, error) {
 		if !exists {
-			return nil, fmt.Errorf("document not found")
+			slog.Error("patchDocument failed — not found")
+			http.Error(w, "Document not found", http.StatusNotFound)
+			skipResponse = true
+			return nil, fmt.Errorf("patchDocument failed — not found")
 		}
 
 		// Capture the document path for response construction
@@ -611,6 +629,9 @@ func patchDocument(w http.ResponseWriter, parentCollection *Collection, document
 		// Unmarshal into JSONValue
 		var currentDoc jsondata.JSONValue
 		if err := json.Unmarshal(currentDocBytes, &currentDoc); err != nil {
+			slog.Error("Internal error: could not parse current document.")
+			http.Error(w, "Document not found", http.StatusInternalServerError)
+			skipResponse = true
 			return nil, fmt.Errorf("Internal error: could not parse current document.")
 		}
 
@@ -630,6 +651,9 @@ func patchDocument(w http.ResponseWriter, parentCollection *Collection, document
 		// Marshal the patched document back to bytes
 		patchedBytes, err := json.Marshal(patchedDoc)
 		if err != nil {
+			slog.Error("Internal error: could not serialize patched document.")
+			http.Error(w, "Document not found", http.StatusInternalServerError)
+			skipResponse = true
 			return nil, fmt.Errorf("Internal error: could not serialize patched document.")
 		}
 
@@ -641,34 +665,37 @@ func patchDocument(w http.ResponseWriter, parentCollection *Collection, document
 		return &newDoc, nil
 	})
 
-	// Build response based on result
-	documentURI := "/v1/" + databaseName + documentPath
-	var response map[string]interface{}
-	if err != nil {
-		slog.Info("Patch failed", "error", err, "path", documentPath)
-		response = map[string]interface{}{
-			"uri":         documentURI,
-			"patchFailed": true,
-			"message":     err.Error(),
+	if !skipResponse {
+		// Build response based on result
+		documentURI := "/v1/" + databaseName + documentPath
+		var response map[string]interface{}
+		if err != nil {
+			slog.Info("Patch failed", "error", err, "path", documentPath)
+			response = map[string]interface{}{
+				"uri":         documentURI,
+				"patchFailed": true,
+				"message":     err.Error(),
+			}
+		} else {
+			response = map[string]interface{}{
+				"uri":         documentURI,
+				"patchFailed": false,
+				"message":     "patch applied",
+			}
+			slog.Info("Patch applied successfully", "path", documentPath)
 		}
-	} else {
-		response = map[string]interface{}{
-			"uri":         documentURI,
-			"patchFailed": false,
-			"message":     "patch applied",
+
+		w.Header().Set("Location", documentURI)
+		responseBytes, _ := json.Marshal(response)
+		w.Header().Set("Location", documentURI)
+		w.WriteHeader(http.StatusOK)
+		if _, err := w.Write(responseBytes); err != nil {
+			slog.Error("Failed to write HTTP response", "error", err)
 		}
-		slog.Info("Patch applied successfully", "path", documentPath)
-	}
 
-	responseBytes, _ := json.Marshal(response)
-	w.Header().Set("Location", documentURI)
-	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(responseBytes); err != nil {
-		slog.Error("Failed to write HTTP response", "error", err)
-	}
-
-	if err != nil {
-		return nil, true
+		if err != nil {
+			return nil, true
+		}
 	}
 
 	// Retrieve the updated document for broadcasting

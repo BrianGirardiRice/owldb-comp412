@@ -20,7 +20,7 @@ type loginRequest struct {
 // auth handles authentication and token management logic.
 // It depends on a tokenStore.
 type auth struct {
-	store tokenStore
+	store tokenStore //Represents an instance of tokenStore interface implementation
 }
 
 // NewAuth constructs and returns a new instance of an Auth object using the
