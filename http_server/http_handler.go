@@ -59,9 +59,17 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request, username string) {
 	h.db.Put(w, r, username, h.schema)
 }
 
-// Patch handles PATCH requests to
+// Patch handles PATCH requests to apply partial modifications to a document.
+// "PATCH /v1/{database}/{path...}".
 //
-// TODO: Update this when Patch is implimented
+// Returns 200 (OK) with "patchFailed: false" in the body if the patch was applied
+// successfully, and 200 (OK) with "patchFailed: true" in the body if patch
+// operations cannot be applied due to document validation errors or missing target
+// document.
+//
+// Returns 400 (Bad Request) if the path is malformed, the parent is invalid,
+// or the patch operations are malformed. Returns 404 (Not Found) if the database,
+// collection, or document does not exist.
 func (h *Handler) Patch(w http.ResponseWriter, r *http.Request, username string) {
 	h.db.Patch(w, r, username, h.schema)
 }

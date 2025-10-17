@@ -322,7 +322,7 @@ func (rd *rootDocument) putPath(w http.ResponseWriter, r *http.Request, username
 // It validates JSON, applies schema checks, handles overwrite modes, and updates
 // metadata.
 //
-// Called internally by higher-level PUT and POST operations.
+// Called internally by higher-level Put and Post operations.
 func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, parent interface{}, fileName string, databaseName string, trimmed_path string, username string, schema *jsonschema.Schema) {
 	collection, isCollection := parent.(*Collection)
 	document, isDocument := parent.(*Document)
@@ -353,7 +353,7 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			return
 		}
 
-		//CHOOSE BETWEEN ONE OF THESE TWO
+		//TODO: CHOOSE BETWEEN ONE OF THESE TWO
 
 		// Validate the document against the provided schema (only if schema is not nil).
 		if schema != nil {
@@ -390,7 +390,6 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			http.Error(w, "Internal error.", http.StatusInternalServerError)
 		}
 
-		
 		slog.Info("Broadcasting document update", "path", fullDocPath)
 		rd.subscriptions.BroadcastUpdate(fullDocPath, document, collection)
 
@@ -428,9 +427,12 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 	}
 }
 
-// Patch applies partial modifications to an existing document or collection.
+// Patch applies partial modifications to an existing document. It traverses the
+// path to locate the target document, parses the patch operations, validates the
+// patched document against the schema, applies the changes atomically using the
+// collection's index Upsert mechanism, and broadcasts the update.
 //
-// TODO: Update this when Patch is implimented
+// Called by the HTTP handler to serve PATCH requests.
 func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
 	path := r.URL.Path
 	trimmed_path := strings.Trim(path, "/")
@@ -526,9 +528,11 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 	rd.subscriptions.BroadcastUpdate(fullDocPath, updatedDoc, parentCollection)
 }
 
-// patchDocument applies a set of patch operations to a document atomically using
-// the parent collection's index onUpsert mechanism. This ensures thread-safe
-// modification without manual locking.
+// patchDocument applies a set of patch operations to a document atomically. It uses
+// the parent collection's index Upsert with an onUpsert callback to ensure
+// thread-safe modifications.
+//
+// Called internally by higher level Patch operations.
 //
 // Returns the updated document and a boolean indicating if the operation failed.
 func patchDocument(w http.ResponseWriter, parentCollection *Collection, documentName string, databaseName string, operations []patchOperation, schema *jsonschema.Schema, username string) (*Document, bool) {
