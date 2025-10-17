@@ -17,11 +17,11 @@ type Handler struct {
 // IDatabase defines the basic CRUD interface that a database implementation
 // must satisfy for the HTTP handlers to interact with it.
 type IDatabase interface {
-	Get(w http.ResponseWriter, r *http.Request, username string)
-	Post(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema)
-	Put(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema)
-	Patch(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema)
-	Delete(w http.ResponseWriter, r *http.Request, username string)
+	Get(w http.ResponseWriter, r *http.Request, username string) //Generic GET route implemented by a concrete database
+	Post(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) //Generic POST route implemented by a concrete database
+	Put(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) //Generic PUT route implemented by a concrete database
+	Patch(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) //Generic PATCH route implemented by a concrete database
+	Delete(w http.ResponseWriter, r *http.Request, username string) //Generic DELETE route implemented by a concrete database
 }
 
 // NewHandler creates a new Handler bound to the provided IDatabase, schema,
