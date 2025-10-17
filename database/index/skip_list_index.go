@@ -23,7 +23,7 @@ import (
 type node[K cmp.Ordered, V any] struct {
 	mtx         sync.Mutex                   // Lock for insert/remove operations
 	key         K                            // Generic, orderable key
-	value       V                            // Generic value
+	value       atomic.Value                 // Generic value, stored atomicallys
 	topLevel    int                          // Highest level containing this node
 	marked      atomic.Bool                  // Marked for removal?
 	fullyLinked atomic.Bool                  // Fully added to all levels?
@@ -120,7 +120,11 @@ func (s *SkipListIndex[K, V]) Upsert(key K, onUpsert func(key K, currValue V, ex
 					continue
 				}
 
-				newVal, err := onUpsert(key, found.value, true)
+				var currVal V
+				if loaded := found.value.Load(); loaded != nil {
+					currVal = loaded.(V)
+				}
+				newVal, err := onUpsert(key, currVal, true)
 				if err != nil {
 					found.mtx.Unlock()
 					return false, err
@@ -128,7 +132,7 @@ func (s *SkipListIndex[K, V]) Upsert(key K, onUpsert func(key K, currValue V, ex
 
 				// In our database, an update would mean we are pointing the node to
 				// a different document / collection pointer.
-				found.value = newVal
+				found.value.Store(newVal)
 				found.mtx.Unlock()
 				s.timestamp.Add(1)
 				return true, nil
@@ -190,7 +194,7 @@ func (s *SkipListIndex[K, V]) Upsert(key K, onUpsert func(key K, currValue V, ex
 			unlockUniquePreds(preds, highestLocked)
 			return false, err
 		}
-		newNode.value = newVal
+		newNode.value.Store(newVal)
 
 		// Set next pointers
 		for level := 0; level <= topLevel; level++ {
@@ -269,7 +273,11 @@ func (s *SkipListIndex[K, V]) Remove(key K, onRemove func(key K, currValue V) er
 
 			// Call onRemove callback before marking
 			if onRemove != nil {
-				if err := onRemove(key, victim.value); err != nil {
+				var currVal V
+				if loaded := victim.value.Load(); loaded != nil {
+					currVal = loaded.(V)
+				}
+				if err := onRemove(key, currVal); err != nil {
 					victim.mtx.Unlock()
 					return zeroValue, false, err
 				}
@@ -325,7 +333,11 @@ func (s *SkipListIndex[K, V]) Remove(key K, onRemove func(key K, currValue V) er
 		unlockUniquePreds(preds, highestLocked)
 
 		s.timestamp.Add(1)
-		return victim.value, true, nil
+		var val V
+		if loaded := victim.value.Load(); loaded != nil {
+			val = loaded.(V)
+		}
+		return val, true, nil
 	}
 }
 
@@ -383,7 +395,8 @@ func (s *SkipListIndex[K, V]) Find(key K) (V, bool) {
 
 	found := succs[levelFound]
 	// Only return true if node is fully linked and not marked for deletion
-	return found.value, found.fullyLinked.Load() && !found.marked.Load()
+	val, _ := found.value.Load().(V)
+	return val, found.fullyLinked.Load() && !found.marked.Load()
 }
 
 // Query performs a consistent range query over keys in [start, end].
@@ -448,10 +461,11 @@ func (s *SkipListIndex[K, V]) Query(ctx context.Context, start K, end K) (iter.S
 
 			// Only include nodes that are fully linked and not marked
 			if curr.fullyLinked.Load() && !curr.marked.Load() {
+				val, _ := curr.value.Load().(V)
 				results = append(results, struct {
 					key   K
 					value V
-				}{curr.key, curr.value})
+				}{curr.key, val})
 			}
 
 			curr = curr.next[0].Load()
