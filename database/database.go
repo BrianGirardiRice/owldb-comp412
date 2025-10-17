@@ -62,7 +62,8 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 	parts := strings.Split(trimmed_path, "/")
 	if len(parts) < 2 || parts[1] == "" {
 		slog.Error("Insufficient path length for GET", "requested_path", strings.Join(parts, "/"))
-		http.Error(w, "No child collection specified in path.", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("No child collection specified in path."))
 		return
 	}
 
@@ -70,14 +71,16 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 	db, ok := rd.getChildCollectionByName(databaseName)
 	if !ok {
 		slog.Error("Database does not exist", "requested_path", strings.Join(parts[:2], "/"))
-		http.Error(w, "Database not found: "+databaseName, http.StatusNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte("Database not found: " + databaseName))
 		return
 	}
 
 	file, err := traversePath(db, parts[2:])
 	if err != nil {
 		slog.Error("traversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
-		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte("Error traversing path: " + err.Error()))
 		return
 	}
 
@@ -107,7 +110,8 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 	intervalParts := strings.Split(interval, ",")
 	if len(intervalParts) != 2 {
 		slog.Error("Get: Interval is not well formed", "interval", r.URL.Query().Get("interval"))
-		http.Error(w, "Error: Interval is not well formed.", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("Error: Interval is not well formed."))
 		return
 	}
 	start := intervalParts[0]
@@ -120,14 +124,16 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 		docs, err := collection.queryCollection(start, end)
 		if err != nil {
 			slog.Error("Get: error listing all docs in collection", "error", err)
-			http.Error(w, `"internal server error"`, http.StatusInternalServerError)
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`"internal server error"`))
 			return
 		}
 		for _, doc := range docs {
 			marshalled, err := doc.MarshalJSON()
 			if err != nil {
 				slog.Error("Get: error marshaling documents", "error", err)
-				http.Error(w, `"internal server error"`, http.StatusInternalServerError)
+				w.WriteHeader(http.StatusInternalServerError)
+				w.Write([]byte(`"internal server error"`))
 				return
 			}
 			allDocsJson = append(allDocsJson, marshalled)
@@ -136,7 +142,8 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 		response, err := json.Marshal(allDocsJson)
 		if err != nil {
 			slog.Error("Get: error marshaling documents", "error", err)
-			http.Error(w, `"internal server error"`, http.StatusInternalServerError)
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`"internal server error"`))
 			return
 		}
 
@@ -148,13 +155,15 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 	} else if isDocument {
 		if r.URL.Query().Get("interval") != "" {
 			slog.Error("Get: Should not specify an interval for GET on a document", "interval", r.URL.Query().Get("interval"))
-			http.Error(w, "Should not specify an interval for GET on a document", http.StatusBadRequest)
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte("Should not specify an interval for GET on a document"))
 		}
 		// Getting document
 		response, err := json.Marshal(document)
 		if err != nil {
 			slog.Error("Get: error marshaling documents", "error", err)
-			http.Error(w, "Error marshalling document: "+err.Error(), http.StatusInternalServerError)
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte("Error marshalling document: " + err.Error()))
 			return
 		}
 		slog.Info("GetDocument: success")
@@ -164,7 +173,8 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 		}
 	} else {
 		slog.Error("Path does not lead to a valid document or collection", "requested_path", strings.Join(parts, "/"), "error", err)
-		http.Error(w, "Error: path does not lead to a valid document or collection.", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("Error: path does not lead to a valid document or collection."))
 		return
 	}
 }
@@ -188,14 +198,16 @@ func (rd *rootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 	path_len := len(parts)
 	if path_len < 2 || parts[1] == "" {
 		slog.Error("Insufficient path length for PUT", "requested_path", strings.Join(parts, "/"))
-		http.Error(w, "No database name specified in path.", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("No database name specified in path."))
 		return
 	}
 	databaseName := parts[1]
 	db, ok := rd.getChildCollectionByName(databaseName)
 	if !ok {
 		slog.Error("Containing collection/document does not exist", "requested_path", strings.Join(parts, "/"))
-		http.Error(w, "containing collection/document does not exist", http.StatusNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte("containing collection/document does not exist"))
 		return
 	}
 
@@ -208,13 +220,15 @@ func (rd *rootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 	parent, err := traversePath(db, pathPartsToParent)
 	if err != nil {
 		slog.Error("traversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
-		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte("Error traversing path: " + err.Error()))
 		return
 	}
 	parentCollection, isCollection := parent.(*Collection)
 	if !isCollection {
 		slog.Error("Attempting to post document to another document", "requested_path", strings.Join(parts, "/"))
-		http.Error(w, "Attempting to post document to another document.", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("Attempting to post document to another document."))
 		return
 	}
 
@@ -224,7 +238,8 @@ func (rd *rootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 		randName, err := genDocName(32)
 		if err != nil {
 			slog.Error("Post: error generating document name:")
-			http.Error(w, "Error generating name for document", http.StatusInternalServerError)
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte("Error generating name for document"))
 			return
 		}
 		_, exists := parentCollection.getChildByName(randName)
@@ -252,7 +267,8 @@ func (rd *rootDocument) Put(w http.ResponseWriter, r *http.Request, username str
 		rd.putPath(w, r, username, schema)
 	} else {
 		slog.Error("Malformed path", "requested_path", strings.Join(parts, "/"))
-		http.Error(w, "Malformed path", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("Malformed path"))
 	}
 }
 
@@ -269,7 +285,8 @@ func (rd *rootDocument) createDatabase(w http.ResponseWriter, r *http.Request, u
 	parts := strings.Split(trimmed_path, "/")
 	if len(parts) < 2 || parts[1] == "" {
 		slog.Error("Insufficient path length for PUT", "requested_path", strings.Join(parts, "/"))
-		http.Error(w, "No database name specified in path.", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("No database name specified in path."))
 		return
 	}
 	databaseName := parts[1]
@@ -277,7 +294,8 @@ func (rd *rootDocument) createDatabase(w http.ResponseWriter, r *http.Request, u
 	//If database already exists, throw error
 	if _, exists := rd.getChildCollectionByName(databaseName); exists {
 		slog.Error("CreateDatabase failed: Database already exists", "requested_path", strings.Join(parts[:2], "/"))
-		http.Error(w, "unable to create database "+databaseName+": exists", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("unable to create database " + databaseName + ": exists"))
 		return
 	}
 
@@ -289,7 +307,8 @@ func (rd *rootDocument) createDatabase(w http.ResponseWriter, r *http.Request, u
 	response, err := json.Marshal(map[string]string{"uri": uri})
 	if err != nil {
 		slog.Error("JSON marshaling failed", "database", databaseName, "error", err)
-		http.Error(w, "Internal error.", http.StatusInternalServerError)
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte("Internal error."))
 	}
 
 	w.WriteHeader(http.StatusCreated)
@@ -311,7 +330,8 @@ func (rd *rootDocument) putPath(w http.ResponseWriter, r *http.Request, username
 	parts := strings.Split(trimmed_path, "/")
 	if len(parts) < 3 {
 		slog.Error("Insufficient path length for PUT", "requested_path", strings.Join(parts, "/"))
-		http.Error(w, "No document/collection path specified in URL.", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("No document/collection path specified in URL."))
 		return
 	}
 
@@ -321,7 +341,8 @@ func (rd *rootDocument) putPath(w http.ResponseWriter, r *http.Request, username
 	db, ok := rd.getChildCollectionByName(databaseName)
 	if !ok {
 		slog.Error("Containing collection/document does not exist", "requested_path", strings.Join(parts, "/"))
-		http.Error(w, "containing collection/document does not exist", http.StatusNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte("containing collection/document does not exist"))
 		return
 	}
 
@@ -329,7 +350,8 @@ func (rd *rootDocument) putPath(w http.ResponseWriter, r *http.Request, username
 	parent, err := traversePath(db, pathPartsToParent)
 	if err != nil {
 		slog.Error("traversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
-		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte("Error traversing path: " + err.Error()))
 		return
 	}
 	rd.uploadHandler(w, r, parent, fileName, databaseName, trimmed_path, username, schema)
@@ -351,7 +373,8 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			_, exists := collection.getChildByName(fileName)
 			if exists {
 				slog.Error("Error uploading document: No overwrite allowed", "requested_path", trimmed_path, "document_name", fileName)
-				http.Error(w, "Document already exists at this path; overwrite not permitted.", http.StatusPreconditionFailed)
+				w.WriteHeader(http.StatusPreconditionFailed)
+				w.Write([]byte("Document already exists at this path; overwrite not permitted."))
 				return
 			}
 		}
@@ -366,7 +389,8 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 		var docValue jsondata.JSONValue
 		if err := json.Unmarshal(bytes, &docValue); err != nil {
 			slog.Error("failed to unmarshal document for validation", "error", err)
-			http.Error(w, `{"error": "invalid JSON format"}`, http.StatusBadRequest)
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"error": "invalid JSON format"}`))
 			return
 		}
 
@@ -375,7 +399,8 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			if err := docValue.Validate(schema); err != nil {
 				slog.Error("document failed schema validation", "error", err)
 				validationErr := fmt.Sprintf(`{"error": "document failed validation: %s"}`, err)
-				http.Error(w, validationErr, http.StatusBadRequest)
+				w.WriteHeader(http.StatusBadRequest)
+				w.Write([]byte(validationErr))
 				return
 			}
 		}
@@ -389,7 +414,8 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 		response, err := json.Marshal(map[string]string{"uri": uri})
 		if err != nil {
 			slog.Error("JSON marshaling failed", "database", databaseName, "path", document.getPath(), "error", err)
-			http.Error(w, "Internal error.", http.StatusInternalServerError)
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte("Internal error."))
 		}
 		if replaced {
 			w.WriteHeader(http.StatusOK)
@@ -409,7 +435,8 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 		collection, err := document.insertCollectionIfNotExists(fileName)
 		if err != nil {
 			slog.Error("Error uploading collection: already exists", "requested_path", trimmed_path, "collection_name", fileName)
-			http.Error(w, "Collection already exists at this path.", http.StatusBadRequest)
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte("Collection already exists at this path."))
 			return
 		}
 
@@ -420,7 +447,8 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 		response, err := json.Marshal(map[string]string{"uri": uri})
 		if err != nil {
 			slog.Error("JSON marshaling failed", "database", databaseName, "path", document.getPath(), "error", err)
-			http.Error(w, "Internal error.", http.StatusInternalServerError)
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte("Internal error."))
 		}
 		w.WriteHeader(http.StatusCreated)
 		if _, err := w.Write(response); err != nil {
@@ -434,7 +462,8 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 
 	} else {
 		slog.Error("Delete path does not lead to valid document or collection", "trimmed_path", trimmed_path)
-		http.Error(w, "Error: path does not lead to a valid document or collection.", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("Error: path does not lead to a valid document or collection."))
 		return
 	}
 }
@@ -446,6 +475,9 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 //
 // Called by the HTTP handler to serve PATCH requests.
 func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json")
+
 	path := r.URL.Path
 	trimmed_path := strings.Trim(path, "/")
 	parts := strings.Split(trimmed_path, "/")
@@ -453,7 +485,8 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 	// Need at least v1/database/document
 	if len(parts) < 3 || parts[1] == "" {
 		slog.Error("Insufficient path length for PATCH", "requested_path", strings.Join(parts, "/"))
-		http.Error(w, "No document path specified in URL.", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("No document path specified in URL."))
 		return
 	}
 
@@ -461,7 +494,8 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 	db, ok := rd.getChildCollectionByName(databaseName)
 	if !ok {
 		slog.Error("Database does not exist", "requested_path", strings.Join(parts[:2], "/"))
-		http.Error(w, "Database not found: "+databaseName, http.StatusNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte("Database not found: " + databaseName))
 		return
 	}
 
@@ -469,7 +503,8 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 	file, err := traversePath(db, parts[2:])
 	if err != nil {
 		slog.Error("traversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
-		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte("Error traversing path: " + err.Error()))
 		return
 	}
 
@@ -477,7 +512,8 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 	document, isDocument := file.(*Document)
 	if !isDocument {
 		slog.Error("PATCH can only be applied to documents", "requested_path", strings.Join(parts, "/"))
-		http.Error(w, "PATCH can only be applied to documents, not collections.", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("PATCH can only be applied to documents"))
 		return
 	}
 
@@ -485,7 +521,8 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 	patchData, err := io.ReadAll(r.Body)
 	if err != nil {
 		slog.Error("Error reading PATCH body", "error", err)
-		http.Error(w, "Error reading request body.", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("Error reading request body."))
 		return
 	}
 
@@ -493,12 +530,14 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 	operations, err := parsePatchOperations(patchData)
 	if err != nil {
 		slog.Error("Error parsing patch operations", "error", err)
+		documentURI := "/v1/" + databaseName + document.getPath()
 		response := map[string]interface{}{
-			"uri":         "/v1/" + databaseName + document.getPath(),
+			"uri":         documentURI,
 			"patchFailed": true,
 			"message":     fmt.Sprintf("Invalid patch format: %s", err.Error()),
 		}
 		responseBytes, _ := json.Marshal(response)
+		w.Header().Set("Location", documentURI)
 		w.WriteHeader(http.StatusOK)
 		if _, err := w.Write(responseBytes); err != nil {
 			slog.Error("Failed to write HTTP response", "error", err)
@@ -515,14 +554,16 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 		parent, err := traversePath(db, parentPathParts)
 		if err != nil {
 			slog.Error("Error finding parent collection", "error", err)
-			http.Error(w, "Parent collection not found", http.StatusNotFound)
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte("Parent collection not found"))
 			return
 		}
 		var ok bool
 		parentCollection, ok = parent.(*Collection)
 		if !ok {
 			slog.Error("Parent is not a collection")
-			http.Error(w, "Invalid parent type", http.StatusBadRequest)
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte("Invalid parent type"))
 			return
 		}
 	}
@@ -601,17 +642,18 @@ func patchDocument(w http.ResponseWriter, parentCollection *Collection, document
 	})
 
 	// Build response based on result
+	documentURI := "/v1/" + databaseName + documentPath
 	var response map[string]interface{}
 	if err != nil {
 		slog.Info("Patch failed", "error", err, "path", documentPath)
 		response = map[string]interface{}{
-			"uri":         "/v1/" + databaseName + documentPath,
+			"uri":         documentURI,
 			"patchFailed": true,
 			"message":     err.Error(),
 		}
 	} else {
 		response = map[string]interface{}{
-			"uri":         "/v1/" + databaseName + documentPath,
+			"uri":         documentURI,
 			"patchFailed": false,
 			"message":     "patch applied",
 		}
@@ -619,6 +661,7 @@ func patchDocument(w http.ResponseWriter, parentCollection *Collection, document
 	}
 
 	responseBytes, _ := json.Marshal(response)
+	w.Header().Set("Location", documentURI)
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(responseBytes); err != nil {
 		slog.Error("Failed to write HTTP response", "error", err)
@@ -652,7 +695,8 @@ func (rd *rootDocument) Delete(w http.ResponseWriter, r *http.Request, username 
 		rd.deletePath(w, r, username)
 	} else {
 		slog.Error("Malformed path", "requested_path", strings.Join(parts, "/"))
-		http.Error(w, "Malformed path", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("Malformed path"))
 	}
 }
 
@@ -669,7 +713,8 @@ func (rd *rootDocument) deleteDatabase(w http.ResponseWriter, r *http.Request, u
 	parts := strings.Split(trimmed_path, "/")
 	if len(parts) < 2 || parts[1] == "" {
 		slog.Error("Insufficient path length for DELETE", "requested_path", strings.Join(parts, "/"))
-		http.Error(w, "No database name specified in path.", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("No database name specified in path."))
 		return
 	}
 	databaseName := parts[1]
@@ -677,7 +722,8 @@ func (rd *rootDocument) deleteDatabase(w http.ResponseWriter, r *http.Request, u
 	//If database doesn't exists, throw error
 	if _, exists := rd.getChildCollectionByName(databaseName); !exists {
 		slog.Error("Database does not exist", "requested_path", strings.Join(parts[:2], "/"))
-		http.Error(w, "unable to delete database "+databaseName+": does not exist", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("unable to delete database " + databaseName + ": does not exist"))
 		return
 	}
 
@@ -686,7 +732,8 @@ func (rd *rootDocument) deleteDatabase(w http.ResponseWriter, r *http.Request, u
 	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName})
 	if err != nil {
 		slog.Error("JSON marshaling failed", "database", databaseName, "error", err)
-		http.Error(w, "Internal error.", http.StatusInternalServerError)
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte("Internal error."))
 	}
 	slog.Info("Database deleted successfully", "name", databaseName)
 	w.WriteHeader(http.StatusNoContent)
@@ -709,14 +756,16 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 
 	if len(parts) < 3 {
 		slog.Error("Insufficient path length for DELETE", "requested_path", strings.Join(parts, "/"))
-		http.Error(w, "No document path specified in URL.", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("No document path specified in URL."))
 		return
 	}
 	databaseName := parts[1]
 	db, ok := rd.getChildCollectionByName(databaseName)
 	if !ok {
 		slog.Error("Containing collection/document does not exist", "requested_path", strings.Join(parts, "/"))
-		http.Error(w, "containing collection/document does not exist", http.StatusNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte("containing collection/document does not exist"))
 		return
 	}
 
@@ -725,7 +774,8 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 	if err != nil {
 		parentPath := strings.Join(parentPathParts, "/")
 		slog.Error("traversePath failed", "requested_path", parentPath, "error", err)
-		http.Error(w, "Error traversing path: "+err.Error(), http.StatusNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte("Error traversing path: " + err.Error()))
 		return
 	}
 
@@ -740,7 +790,8 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 		_, exists := collection.getChildByName(childName)
 		if !exists {
 			slog.Warn("DeleteDocument: document not found", "document", childName)
-			http.Error(w, "Document not found: "+childName, http.StatusNotFound)
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte("Document not found: " + childName))
 			return
 		}
 
@@ -772,12 +823,14 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 		deleted, err := collection.deleteDocument(childName)
 		if err != nil {
 			slog.Error("DeleteDocument: internal error", "error", err, "document", childName)
-			http.Error(w, "Internal error: "+err.Error(), http.StatusInternalServerError)
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte("Internal error: " + err.Error()))
 			return
 		}
 		if !deleted {
 			slog.Warn("DeleteDocument: document not found after check", "document", childName)
-			http.Error(w, "Document not found: "+childName, http.StatusNotFound)
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte("Document not found: " + childName))
 			return
 		}
 
@@ -787,7 +840,8 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 		coll, exists := document.getChildCollectionByName(childName)
 		if !exists {
 			slog.Warn("deleteCollection: collection not found", "collection", childName)
-			http.Error(w, "Collection not found: "+childName, http.StatusNotFound)
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte("Collection not found: " + childName))
 			return
 		}
 
@@ -814,25 +868,29 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 		deleted, err := document.deleteCollection(childName)
 		if err != nil {
 			slog.Error("deleteCollection: internal error", "error", err, "collection", childName)
-			http.Error(w, "Internal error: "+err.Error(), http.StatusInternalServerError)
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte("Internal error: " + err.Error()))
 			return
 		}
 		if !deleted {
 			slog.Warn("deleteCollection: collection not found after check", "collection", childName)
-			http.Error(w, "Collection not found: "+childName, http.StatusNotFound)
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte("Collection not found: " + childName))
 			return
 		}
 
 	} else {
 		slog.Error("Delete path does not lead to valid document or collection", "requested_path", strings.Join(parts, "/"))
-		http.Error(w, "Error: path does not lead to a valid document or collection.", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("Error: path does not lead to a valid document or collection."))
 		return
 	}
 
 	response, err := json.Marshal(map[string]string{"uri": "/v1/" + databaseName})
 	if err != nil {
 		slog.Error("JSON marshaling failed", "database", databaseName, "error", err)
-		http.Error(w, "Internal error.", http.StatusInternalServerError)
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte("Internal error."))
 		return
 	}
 	slog.Info("Deleted file successfully", "path", "/"+strings.Join(parts[1:], "/"))
@@ -857,4 +915,3 @@ func genDocName(n int) (string, error) {
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
-

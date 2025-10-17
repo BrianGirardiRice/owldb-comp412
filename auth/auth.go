@@ -42,12 +42,14 @@ func (a *auth) Login(w http.ResponseWriter, r *http.Request) {
 	var loginReq loginRequest
 	if err := json.NewDecoder(r.Body).Decode(&loginReq); err != nil {
 		slog.Error("Login: invalid request payload")
-		http.Error(w, "Invalid request payload", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("Invalid request payload"))
 		return
 	}
 	if loginReq.Username == "" {
 		slog.Error("Login: username is required")
-		http.Error(w, "Username is required", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("Username is required"))
 		return
 	}
 
@@ -55,14 +57,16 @@ func (a *auth) Login(w http.ResponseWriter, r *http.Request) {
 	token, err := generateToken(32)
 	if err != nil {
 		slog.Error("Login: error generating token:")
-		http.Error(w, "Error generating token", http.StatusInternalServerError)
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte("Error generating token"))
 		return
 	}
 
 	expiry := time.Now().UTC().Add(time.Hour)
 	if err := a.store.Save(token, loginReq.Username, expiry); err != nil {
 		slog.Error("Login: error saving token")
-		http.Error(w, "Error saving token", http.StatusInternalServerError)
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte("Error saving token"))
 		return
 	}
 
@@ -70,7 +74,8 @@ func (a *auth) Login(w http.ResponseWriter, r *http.Request) {
 	response, err := json.Marshal(resp)
 	if err != nil {
 		slog.Error("Login: error preparing response")
-		http.Error(w, "Error preparing response", http.StatusInternalServerError)
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte("Error preparing response"))
 		return
 	}
 
@@ -93,12 +98,14 @@ func (a *auth) Logout(w http.ResponseWriter, r *http.Request) {
 	authHeader := r.Header.Get("Authorization")
 	if authHeader == "" {
 		slog.Error("Logout: no token provided")
-		http.Error(w, "No token provided", http.StatusUnauthorized)
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte("No token provided"))
 		return
 	}
 	if !strings.HasPrefix(authHeader, "Bearer ") {
 		slog.Error("Logout: invalid authorization header")
-		http.Error(w, "Invalid authorization header", http.StatusUnauthorized)
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte("Invalid authorization header"))
 		return
 	}
 	token := strings.TrimSpace(authHeader[len("Bearer "):])
@@ -106,7 +113,8 @@ func (a *auth) Logout(w http.ResponseWriter, r *http.Request) {
 	removed, err := a.store.Delete(token)
 	if err != nil || !removed {
 		slog.Error("Logout: invalid token")
-		http.Error(w, "Invalid token", http.StatusUnauthorized)
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte("Invalid token"))
 		return
 	}
 

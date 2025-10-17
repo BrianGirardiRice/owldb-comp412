@@ -101,7 +101,8 @@ func (sh *SubscriptionHandler) SubscribeHandler(w http.ResponseWriter, r *http.R
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		slog.Error("ResponseWriter does not support flushing")
-		http.Error(w, "Streaming unsupported", http.StatusInternalServerError)
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte("Streaming unsupported"))
 		return
 	}
 
@@ -113,7 +114,8 @@ func (sh *SubscriptionHandler) SubscribeHandler(w http.ResponseWriter, r *http.R
 
 	if !isDocument && !isCollection {
 		slog.Error("Invalid resource type for subscription", "path", subscriptionPath, "type", fmt.Sprintf("%T", resource))
-		http.Error(w, "Invalid resource type", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("Invalid resource type"))
 		return
 	}
 
@@ -134,7 +136,8 @@ func (sh *SubscriptionHandler) SubscribeHandler(w http.ResponseWriter, r *http.R
 		docJSON, err := doc.MarshalJSON()
 		if err != nil {
 			slog.Error("Failed to marshal initial document", "path", subscriptionPath, "error", err)
-			http.Error(w, "Failed to marshal document", http.StatusInternalServerError)
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte("Failed to marshal document"))
 			return
 		}
 		initialData = string(docJSON)
@@ -145,7 +148,8 @@ func (sh *SubscriptionHandler) SubscribeHandler(w http.ResponseWriter, r *http.R
 		docs, err := coll.queryCollection("", "")
 		if err != nil {
 			slog.Error("Failed to list initial collection", "path", subscriptionPath, "error", err)
-			http.Error(w, "Failed to list collection", http.StatusInternalServerError)
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte("Failed to list collection"))
 			return
 		}
 
@@ -162,7 +166,8 @@ func (sh *SubscriptionHandler) SubscribeHandler(w http.ResponseWriter, r *http.R
 			encoded, err := json.Marshal(allDocsJson)
 			if err != nil {
 				slog.Error("Failed to marshal collection", "path", subscriptionPath, "error", err)
-				http.Error(w, "Failed to marshal collection", http.StatusInternalServerError)
+				w.WriteHeader(http.StatusInternalServerError)
+				w.Write([]byte("Failed to marshal collection"))
 				return
 			}
 			initialData = string(encoded)
@@ -301,7 +306,7 @@ func (sh *SubscriptionHandler) BroadcastUpdate(docPath string, doc *Document, pa
 				slog.Warn("Subscriber channel full, dropping event", "eventType", ev.eventType, "eventID", ev.id)
 			}
 		}
-		slog.Debug("Sent to collection subscribers", "collectionPath", collectionPath, 
+		slog.Debug("Sent to collection subscribers", "collectionPath", collectionPath,
 			"totalSubs", len(sh.collectionSubscribers[collectionPath]), "sent", sentCount)
 	}
 

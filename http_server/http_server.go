@@ -65,7 +65,8 @@ func New(h *Handler) http.Handler {
 		case http.MethodDelete:
 			h.Delete(w, r, username)
 		default:
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			w.Write([]byte("Method not allowed"))
 		}
 	})
 
@@ -84,7 +85,8 @@ func New(h *Handler) http.Handler {
 			slog.Info("Logout authorized", "user", username)
 			h.auth.Logout(w, r)
 		default:
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			w.Write([]byte("method not allowed"))
 		}
 	})
 
@@ -102,19 +104,22 @@ func authMiddleware(w http.ResponseWriter, r *http.Request, auth IAuth) (string,
 
 	authHeader := r.Header.Get("Authorization")
 	if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
-		http.Error(w, "Unauthorized: missing or invalid Authorization header", http.StatusUnauthorized)
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte("Unauthorized: missing or invalid Authorization header"))
 		return "", false
 	}
 
 	token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
 	if token == "" {
-		http.Error(w, "Unauthorized: empty token", http.StatusUnauthorized)
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte("Unauthorized: empty token"))
 		return "", false
 	}
 
 	username, ok := auth.ValidateToken(token)
 	if !ok {
-		http.Error(w, "Unauthorized: invalid or expired token", http.StatusUnauthorized)
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte("Unauthorized: invalid or expired token"))
 		return "", false
 	}
 
