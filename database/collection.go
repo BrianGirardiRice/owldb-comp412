@@ -37,8 +37,11 @@ func newCollection(path string, factory indexFactory) *Collection {
 }
 
 // queryCollection returns all Documents contained in the Collection.
-// You must specify a well-formatted start and end interval. If empty string, no start or end.
-// The returned slice is a snapshot — concurrent modifications may not be reflected.
+// You must specify a well-formatted start and end interval. If empty string, no
+// start or end.
+//
+// Returns a slice representing a snapshot. Concurrent modifications may not be
+// reflected.
 func (c *Collection) queryCollection(start string, end string) (d []*Document, err error) {
 	// Query full range: here we pass zero-values for start/end to indicate "all".
 	ctx := context.Background()
