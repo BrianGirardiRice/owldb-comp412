@@ -379,8 +379,8 @@ func (s *SkipListIndex[K, V]) find(key K) (int, []*node[K, V], []*node[K, V]) {
 	return foundLevel, preds, succs
 }
 
-// Find looks up a key in the skip list. This is a lock-free, as it does not
-// modify any pointers or values.
+// Find looks up a key in the skip list. This is lock-free: it does not acquire any
+// mutexes and only reads atomic values.
 //
 // Returns the value and true if the key exists, is fully linked, and not marked
 // for deletion; otherwise returns the zero value and false.
