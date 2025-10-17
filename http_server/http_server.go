@@ -101,6 +101,7 @@ func New(h *Handler) http.Handler {
 // On success, it logs the authenticated username and calls the next handler
 func authMiddleware(w http.ResponseWriter, r *http.Request, auth IAuth) (string, bool) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json")
 
 	authHeader := r.Header.Get("Authorization")
 	if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
