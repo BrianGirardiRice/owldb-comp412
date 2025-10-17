@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"sync"
 	"time"
 )
 
@@ -111,9 +110,9 @@ func (m Meta) MarshalJSON() ([]byte, error) {
 type Document struct {
 	baseDocument
 
-	mtx  sync.RWMutex // Mutex to protect the document's own data fields.
-	path string       // The path of a document begins with the "/" after the database
-	doc  []byte       //Raw JSON bytes
+	//mtx  sync.RWMutex // Mutex to protect the document's own data fields.
+	path string // The path of a document begins with the "/" after the database
+	doc  []byte //Raw JSON bytes
 	meta Meta
 }
 
@@ -139,19 +138,6 @@ func newDocument(path string, doc []byte, creator string, factory indexFactory) 
 	return res
 }
 
-// updateContent replaces the current document bytes and updates its metadata.
-//
-// Returns true if the document previously contained content.
-func (d *Document) updateContent(newDoc []byte, user string) (replaced bool) {
-	d.mtx.Lock()
-	defer d.mtx.Unlock()
-	replaced = len(d.doc) != 0
-	d.doc = newDoc
-	d.meta.lastModifiedBy = user
-	d.meta.lastModifiedAt = time.Now().UnixMilli()
-	return replaced
-}
-
 // getPath returns the document’s hierarchical path as a string.
 func (d *Document) getPath() string {
 	return d.path
@@ -163,9 +149,6 @@ func (d *Document) getPath() string {
 // Returns a list of bytes representing the JSON encoded document, or a non-nil
 // error if sterlization fails at any stage.
 func (d *Document) MarshalJSON() ([]byte, error) {
-	d.mtx.RLock()
-	defer d.mtx.RUnlock()
-
 	metaBytes, err := d.meta.MarshalJSON()
 	if err != nil {
 		return nil, err

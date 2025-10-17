@@ -176,24 +176,6 @@ func TestDocument(t *testing.T) {
 		t.Fatal("incorrect initial metadata")
 	}
 
-	t.Run("Update Content", func(t *testing.T) {
-		time.Sleep(2 * time.Millisecond) // Ensure timestamp changes
-		newContent := []byte(`{"updated":"data"}`)
-		replaced := doc.updateContent(newContent, "updater")
-		if !replaced {
-			t.Error("replaced should be true when updating content")
-		}
-		if !bytes.Equal(doc.doc, newContent) {
-			t.Error("document content was not updated")
-		}
-		if doc.meta.lastModifiedBy != "updater" {
-			t.Error("lastModifiedBy was not updated")
-		}
-		if doc.meta.lastModifiedAt <= doc.meta.createdAt {
-			t.Error("lastModifiedAt was not updated")
-		}
-	})
-
 	t.Run("Nested Collections", func(t *testing.T) {
 		subCollectionName := "sub"
 		subC, err := doc.insertCollectionIfNotExists(subCollectionName)
@@ -1951,27 +1933,6 @@ func TestConcurrentAccess(t *testing.T) {
 	root := NewRootDocument(indexFactory)
 	db := root.createDatabaseCollection("testDB")
 
-	t.Run("Concurrent Document Updates", func(t *testing.T) {
-		doc, _ := db.upsertDocument("concurrent", []byte(`{"count":0}`), "user1")
-
-		done := make(chan bool)
-		for i := 0; i < 10; i++ {
-			go func(n int) {
-				content := []byte(fmt.Sprintf(`{"count":%d}`, n))
-				doc.updateContent(content, fmt.Sprintf("user%d", n))
-				done <- true
-			}(i)
-		}
-
-		for i := 0; i < 10; i++ {
-			<-done
-		}
-
-		if len(doc.doc) == 0 {
-			t.Error("document content is empty after concurrent updates")
-		}
-	})
-
 	t.Run("Concurrent Collection Operations", func(t *testing.T) {
 		done := make(chan bool)
 
@@ -2006,11 +1967,6 @@ func TestEdgeCases(t *testing.T) {
 		doc := newDocument("/empty", []byte{}, "user1", indexFactory)
 		if len(doc.doc) != 0 {
 			t.Error("expected empty document content")
-		}
-
-		replaced := doc.updateContent([]byte(`{"new":"content"}`), "user2")
-		if replaced {
-			t.Error("should not report replaced for empty initial content")
 		}
 	})
 
