@@ -14,8 +14,7 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/RICE-COMP318-FALL25/owldb-p1group34/jsondata"
+	
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
