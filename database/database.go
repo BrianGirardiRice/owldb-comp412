@@ -547,8 +547,11 @@ func patchDocument(w http.ResponseWriter, parentCollection *Collection, document
 		// Capture the document path for response construction
 		documentPath = currDoc.getPath()
 
+		// Create a copy of the new doc
+		newDoc := *currDoc
+
 		// Get the current document content
-		currentDocBytes := currDoc.doc
+		currentDocBytes := newDoc.doc
 
 		// Unmarshal into JSONValue
 		var currentDoc jsondata.JSONValue
@@ -576,11 +579,11 @@ func patchDocument(w http.ResponseWriter, parentCollection *Collection, document
 		}
 
 		// Update the document fields in place
-		currDoc.doc = patchedBytes
-		currDoc.meta.lastModifiedBy = username
-		currDoc.meta.lastModifiedAt = time.Now().UnixMilli()
+		newDoc.doc = patchedBytes
+		newDoc.meta.lastModifiedBy = username
+		newDoc.meta.lastModifiedAt = time.Now().UnixMilli()
 
-		return currDoc, nil
+		return &newDoc, nil
 	})
 
 	// Build response based on result

@@ -5,6 +5,7 @@ import (
 	"context"
 	"iter"
 	"log/slog"
+	"time"
 )
 
 // DBIndex is the interface for database indexes
@@ -80,8 +81,13 @@ func (c *Collection) upsertDocument(name string, doc []byte, user string) (d *Do
 	_, err := c.index.Upsert(name, func(key string, currValue *Document, exists bool) (*Document, error) {
 		if exists {
 			// update in-place
-			currValue.updateContent(doc, user)
-			d = currValue
+			//currValue.updateContent(doc, user)
+			newValue := *currValue
+			newValue.doc = doc
+			newValue.meta.lastModifiedBy = user
+			newValue.meta.lastModifiedAt = time.Now().UnixMilli()
+
+			d = &newValue
 			replaced = true
 			// return the same pointer (modified)
 			return currValue, nil
