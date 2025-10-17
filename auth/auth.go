@@ -23,7 +23,8 @@ type auth struct {
 	store tokenStore
 }
 
-// NewAuth constructs and returns an Auth object using the provided tokenStore.
+// NewAuth constructs and returns a new instance of an Auth object using the
+// provided tokenStore.
 func NewAuth(store tokenStore) *auth {
 	return &auth{store: store}
 }
