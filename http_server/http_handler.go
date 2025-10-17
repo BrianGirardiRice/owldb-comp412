@@ -6,11 +6,8 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// Package http_server implements HTTP handlers that interact with the document database.
-// It provides functions to create, read, update, and delete databases, collections, and documents.
-// It also holds references a JSON schema for validation,
-// and an authentication manager.
-// This makes it easier to test and avoids the use of a singleton / global variable for the root.
+// Handler routes HTTP requests for CRUD operations on a database, applying
+// JSON schema validation and authentication.
 type Handler struct {
 	db     IDatabase
 	schema *jsonschema.Schema
