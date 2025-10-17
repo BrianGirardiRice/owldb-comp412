@@ -751,7 +751,7 @@ func (rd *rootDocument) deleteDatabase(w http.ResponseWriter, r *http.Request, u
 	//If database doesn't exists, throw error
 	if _, exists := rd.getChildCollectionByName(databaseName); !exists {
 		slog.Error("Database does not exist", "requested_path", strings.Join(parts[:2], "/"))
-		w.WriteHeader(http.StatusBadRequest)
+		w.WriteHeader(http.StatusNotFound)
 		w.Write([]byte("unable to delete database " + databaseName + ": does not exist"))
 		return
 	}
