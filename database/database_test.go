@@ -165,8 +165,6 @@ func (f *SimpleMapIndexFactory) NewCollectionIndex() DBIndex[string, *Collection
 	return newSimpleMapIndex[string, *Collection]()
 }
 
-// ========== CORE FUNCTIONALITY TESTS ==========
-
 // TestRootDocument ensures basic database creation, retrieval, and deletion.
 func TestRootDocument(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
@@ -325,8 +323,6 @@ func TestTraversal(t *testing.T) {
 		})
 	}
 }
-
-// ========== HTTP OPERATION TESTS ==========
 
 // TestHTTPOperations covers GET, PUT, POST, and DELETE operations.
 func TestHTTPOperations(t *testing.T) {
@@ -796,8 +792,6 @@ func TestPatchConcurrency(t *testing.T) {
 	}
 }
 
-// ========== CONCURRENCY TESTS ==========
-
 // TestConcurrentAccess validates simultaneous document inserts.
 func TestConcurrentAccess(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
@@ -823,8 +817,6 @@ func TestConcurrentAccess(t *testing.T) {
 		t.Errorf("expected at least 10 documents, got %d", len(docs))
 	}
 }
-
-// ========== SSE/SUBSCRIPTION TESTS ==========
 
 // TestSSEBasicFunctionality tests server-sent events for document and collection changes.
 func TestSSEBasicFunctionality(t *testing.T) {
@@ -1319,8 +1311,6 @@ func TestSSEDeleteBroadcasting(t *testing.T) {
 		}
 	})
 }
-
-// ========== EDGE CASES ==========
 
 // TestEdgeCases covers uncommon or boundary cases for documents and collections.
 func TestEdgeCases(t *testing.T) {
