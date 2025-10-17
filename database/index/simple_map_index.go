@@ -12,8 +12,8 @@ import (
 // Upsert/Remove take the callback and invoke it while holding the index lock,
 // so the provided callback runs atomically with respect to other index ops.
 type simpleMapIndex[K cmp.Ordered, V any] struct {
-	mtx sync.RWMutex
-	m   map[K]V
+	mtx sync.RWMutex // Protects concurrent access to the map
+	m   map[K]V      // Underlying map storing key-value pairs
 }
 
 // NewSimpleMapIndex constructs a new SimpleMapIndex.

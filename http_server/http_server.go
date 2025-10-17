@@ -18,9 +18,9 @@ import (
 // Used as dependency injection to avoid importing from package auth.
 // Implementations must handle login, logout, and token validation.
 type IAuth interface {
-	Login(w http.ResponseWriter, r *http.Request)
-	Logout(w http.ResponseWriter, r *http.Request)
-	ValidateToken(token string) (string, bool)
+	Login(w http.ResponseWriter, r *http.Request)  // Handles user login requests
+	Logout(w http.ResponseWriter, r *http.Request) // Handles user logout requests
+	ValidateToken(token string) (string, bool)     // Checks if the provided token is valid.
 }
 
 // New creates a new http.Handler. You must pass it a Handler.

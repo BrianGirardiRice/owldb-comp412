@@ -14,9 +14,9 @@ import (
 // sseEvent represents a single SSE (Server-Sent Event) message.
 // Each event has a type, associated data payload, and a unique ID.
 type sseEvent struct {
-	eventType string
-	data      string
-	id        string
+	eventType string // The type of event (e.g., "update", "delete")
+	data      string // Payload of the event
+	id        string // Unique event ID for client-side tracking/reconnection
 }
 
 // subscriptionInfo tracks a subscriber and the specific resource instance they subscribed to.
@@ -29,10 +29,10 @@ type subscriptionInfo struct {
 
 // SubscriptionHandler manages all SSE subscriptions for documents and collections.
 type SubscriptionHandler struct {
-	docSubscribers        map[string][]subscriptionInfo
-	collectionSubscribers map[string][]subscriptionInfo
-	subscribersMtx        sync.Mutex
-	eventCounter          atomic.Uint64
+	docSubscribers        map[string][]subscriptionInfo // Maps document path to list of subscribers
+	collectionSubscribers map[string][]subscriptionInfo // Maps collection path to list of subscribers
+	subscribersMtx        sync.Mutex                    // Protects both subscriber maps from concurrency issues
+	eventCounter          atomic.Uint64                 // Monotonically increasing counter for unique event IDs
 }
 
 // NewSubscriptionHandler creates a new subscription manager.
@@ -301,7 +301,7 @@ func (sh *SubscriptionHandler) BroadcastUpdate(docPath string, doc *Document, pa
 				slog.Warn("Subscriber channel full, dropping event", "eventType", ev.eventType, "eventID", ev.id)
 			}
 		}
-		slog.Debug("Sent to collection subscribers", "collectionPath", collectionPath, 
+		slog.Debug("Sent to collection subscribers", "collectionPath", collectionPath,
 			"totalSubs", len(sh.collectionSubscribers[collectionPath]), "sent", sentCount)
 	}
 
