@@ -576,6 +576,8 @@ func patchDocument(w http.ResponseWriter, parentCollection *Collection, document
 		}
 
 		// Update the document fields in place
+		currDoc.mtx.Lock()
+		defer currDoc.mtx.Unlock()
 		currDoc.doc = patchedBytes
 		currDoc.meta.lastModifiedBy = username
 		currDoc.meta.lastModifiedAt = time.Now().UnixMilli()
