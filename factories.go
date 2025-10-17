@@ -14,8 +14,8 @@ type SkipListIndexFactory struct {
 	maxLevel int
 }
 
-// NewSkipListIndexFactory creates a new factory with the specified maximum level.
-// maxLevel determines the height of skip lists created by this factory:
+// NewSkipListIndexFactory creates a new SkipListIndexFactory with the specified
+// maximum level for skip lists. If maxLevel < 1, it defaults to 32.
 func NewSkipListIndexFactory(maxLevel int) *SkipListIndexFactory {
 	if maxLevel < 1 {
 		maxLevel = 32 // Default to 32 for general-purpose use
@@ -34,21 +34,3 @@ func (f *SkipListIndexFactory) NewDocumentIndex() database.DBIndex[string, *data
 func (f *SkipListIndexFactory) NewCollectionIndex() database.DBIndex[string, *database.Collection] {
 	return index.NewSkipListIndex[string, *database.Collection](f.maxLevel)
 }
-
-// === SimpleMapIndexFactory ===
-
-/*// SimpleMapIndexFactory implements database.IndexFactory using SimpleMapIndex.
-// This is the concrete implementation that connects the database package
-// to the index package, following the dependency injection pattern.
-type SimpleMapIndexFactory struct{}
-
-// NewDocumentIndex creates a new index for document storage.
-func (f *SimpleMapIndexFactory) NewDocumentIndex() database.DBIndex[string, *database.Document] {
-	return index.NewSimpleMapIndex[string, *database.Document]()
-}
-
-// NewCollectionIndex creates a new index for collection storage.
-func (f *SimpleMapIndexFactory) NewCollectionIndex() database.DBIndex[string, *database.Collection] {
-	return index.NewSimpleMapIndex[string, *database.Collection]()
-}
-*/

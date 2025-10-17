@@ -108,6 +108,11 @@ func (s *SkipListIndex[K, V]) Upsert(key K, onUpsert func(key K, currValue V, ex
 				// Node is being added, wait for other insert to finish
 				for !found.fullyLinked.Load() {
 					// TODO: Doing nothing. Is this bad? This is what the slides do
+					// Don't know, it seems like a waste of resoures to loop code
+					// while waiting. But if slides argue for it...
+					// Wait until the node is fully linked by another goroutine
+					// before proceeding.
+
 				}
 
 				// Upsert, we want to update the existing node, so we will deviate from the
@@ -379,8 +384,8 @@ func (s *SkipListIndex[K, V]) find(key K) (int, []*node[K, V], []*node[K, V]) {
 	return foundLevel, preds, succs
 }
 
-// Find looks up a key in the skip list. This is a lock-free, as it does not
-// modify any pointers or values.
+// Find looks up a key in the skip list. This is lock-free: it does not acquire any
+// mutexes and only reads atomic values.
 //
 // Returns the value and true if the key exists, is fully linked, and not marked
 // for deletion; otherwise returns the zero value and false.

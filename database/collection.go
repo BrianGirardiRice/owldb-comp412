@@ -1,19 +1,10 @@
 package database
 
 import (
-	"cmp"
 	"context"
-	"iter"
 	"log/slog"
+	"time"
 )
-
-// DBIndex is the interface for database indexes
-type DBIndex[K cmp.Ordered, V any] interface {
-	Upsert(key K, onUpsert func(key K, currValue V, exists bool) (newValue V, err error)) (updated bool, err error)
-	Remove(key K, onRemove func(key K, currValue V) (err error)) (removedValue V, removed bool, err error)
-	Find(key K) (foundValue V, found bool)
-	Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error)
-}
 
 // Collection represents a group of named Documents. Collections can be nested,
 // forming a tree-like hierarchy under Documents.
@@ -80,8 +71,13 @@ func (c *Collection) upsertDocument(name string, doc []byte, user string) (d *Do
 	_, err := c.index.Upsert(name, func(key string, currValue *Document, exists bool) (*Document, error) {
 		if exists {
 			// update in-place
-			currValue.updateContent(doc, user)
-			d = currValue
+			//currValue.updateContent(doc, user)
+			newValue := *currValue
+			newValue.doc = doc
+			newValue.meta.lastModifiedBy = user
+			newValue.meta.lastModifiedAt = time.Now().UnixMilli()
+
+			d = &newValue
 			replaced = true
 			// return the same pointer (modified)
 			return currValue, nil
