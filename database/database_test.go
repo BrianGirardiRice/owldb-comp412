@@ -196,7 +196,6 @@ func TestDocument(t *testing.T) {
 
 	t.Run("Nested Collections", func(t *testing.T) {
 		subCollectionName := "sub"
-		// TODO: insertCollectionIfNotExists? or insertCollectionIfNotExists?
 		subC, err := doc.insertCollectionIfNotExists(subCollectionName)
 		if err != nil {
 			t.Fatal("insertCollectionIfNotExists failed")
@@ -710,7 +709,7 @@ func TestHTTPDelete(t *testing.T) {
 // TestGenerateToken covers random token generation
 func TestGenerateToken(t *testing.T) {
 	t.Run("Generate Token Default Size", func(t *testing.T) {
-		token, err := generateToken(32)
+		token, err := genDocName(32)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -720,7 +719,7 @@ func TestGenerateToken(t *testing.T) {
 	})
 
 	t.Run("Generate Token Zero Size", func(t *testing.T) {
-		token, err := generateToken(0)
+		token, err := genDocName(0)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -730,7 +729,7 @@ func TestGenerateToken(t *testing.T) {
 	})
 
 	t.Run("Generate Token Negative Size", func(t *testing.T) {
-		token, err := generateToken(-1)
+		token, err := genDocName(-1)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -740,8 +739,8 @@ func TestGenerateToken(t *testing.T) {
 	})
 
 	t.Run("Generate Unique Tokens", func(t *testing.T) {
-		token1, _ := generateToken(32)
-		token2, _ := generateToken(32)
+		token1, _ := genDocName(32)
+		token2, _ := genDocName(32)
 		if token1 == token2 {
 			t.Error("generated tokens should be unique")
 		}

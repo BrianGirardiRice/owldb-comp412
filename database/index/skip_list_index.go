@@ -108,6 +108,11 @@ func (s *SkipListIndex[K, V]) Upsert(key K, onUpsert func(key K, currValue V, ex
 				// Node is being added, wait for other insert to finish
 				for !found.fullyLinked.Load() {
 					// TODO: Doing nothing. Is this bad? This is what the slides do
+					// Don't know, it seems like a waste of resoures to loop code
+					// while waiting. But if slides argue for it...
+					// Wait until the node is fully linked by another goroutine
+					// before proceeding.
+
 				}
 
 				// Upsert, we want to update the existing node, so we will deviate from the
