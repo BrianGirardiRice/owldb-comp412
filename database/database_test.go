@@ -834,7 +834,7 @@ func TestSSEBasicFunctionality(t *testing.T) {
 			close(ch)
 		}()
 
-		root.subscriptions.BroadcastUpdate("/testDB/doc1", doc, db)
+		root.subscriptions.broadcastUpdate("/testDB/doc1", doc, db)
 
 		select {
 		case ev := <-ch:
@@ -856,7 +856,7 @@ func TestSSEBasicFunctionality(t *testing.T) {
 			close(ch)
 		}()
 
-		root.subscriptions.BroadcastDelete("/testDB/doc1", db)
+		root.subscriptions.broadcastDelete("/testDB/doc1", db)
 
 		select {
 		case ev := <-ch:
@@ -879,7 +879,7 @@ func TestSSEBasicFunctionality(t *testing.T) {
 			close(ch)
 		}()
 
-		root.subscriptions.BroadcastUpdate("/testDB/doc1", doc, coll)
+		root.subscriptions.broadcastUpdate("/testDB/doc1", doc, coll)
 
 		select {
 		case ev := <-ch:
@@ -901,7 +901,7 @@ func TestSSEBasicFunctionality(t *testing.T) {
 			close(ch)
 		}()
 
-		root.subscriptions.BroadcastCollectionDelete("/testDB/coll1", coll)
+		root.subscriptions.broadcastCollectionDelete("/testDB/coll1", coll)
 
 		select {
 		case ev := <-ch:
@@ -919,7 +919,7 @@ func TestSSEInstanceTracking(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 
 	t.Run("Different Instance No Event", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
+		sh := newSubscriptionHandler()
 		coll1 := newCollection("/testDB", indexFactory)
 		coll2 := newCollection("/testDB", indexFactory)
 		doc := newDocument("/testDB/doc1", []byte(`{"value":1}`), "user1", indexFactory)
@@ -931,7 +931,7 @@ func TestSSEInstanceTracking(t *testing.T) {
 			close(ch)
 		}()
 
-		sh.BroadcastUpdate("/testDB/doc1", doc, coll2)
+		sh.broadcastUpdate("/testDB/doc1", doc, coll2)
 
 		select {
 		case <-ch:
@@ -942,7 +942,7 @@ func TestSSEInstanceTracking(t *testing.T) {
 	})
 
 	t.Run("Same Instance Receives Event", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
+		sh := newSubscriptionHandler()
 		doc := newDocument("/testDB/doc1", []byte(`{"value":1}`), "user1", indexFactory)
 		coll := newCollection("/testDB", indexFactory)
 
@@ -953,7 +953,7 @@ func TestSSEInstanceTracking(t *testing.T) {
 			close(ch)
 		}()
 
-		sh.BroadcastUpdate("/testDB/doc1", doc, coll)
+		sh.broadcastUpdate("/testDB/doc1", doc, coll)
 
 		select {
 		case ev := <-ch:
@@ -1028,14 +1028,14 @@ func TestSSEInitialState(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			sh := NewSubscriptionHandler()
+			sh := newSubscriptionHandler()
 			resource, path, isDoc, isColl, doc, coll := tt.setup()
 
 			req := httptest.NewRequest("GET", "/v1"+path+"?mode=subscribe", nil)
 			w := httptest.NewRecorder()
 
 			go func() {
-				sh.SubscribeHandler(w, req, resource, path, isDoc, isColl, doc, coll)
+				sh.subscribeHandler(w, req, resource, path, isDoc, isColl, doc, coll)
 			}()
 
 			time.Sleep(100 * time.Millisecond)
@@ -1057,7 +1057,7 @@ func TestSSEInitialState(t *testing.T) {
 // TestSSEMultipleSubscribers tests broadcasting events to multiple subscribers.
 func TestSSEMultipleSubscribers(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
-	sh := NewSubscriptionHandler()
+	sh := newSubscriptionHandler()
 	doc := newDocument("/testDB/doc1", []byte(`{"value":1}`), "user1", indexFactory)
 	coll := newCollection("/testDB", indexFactory)
 
@@ -1069,7 +1069,7 @@ func TestSSEMultipleSubscribers(t *testing.T) {
 		sh.addSubscriber(sh.docSubscribers, "/testDB/doc1", ch, doc)
 	}
 
-	sh.BroadcastUpdate("/testDB/doc1", doc, coll)
+	sh.broadcastUpdate("/testDB/doc1", doc, coll)
 
 	for i, ch := range channels {
 		select {
@@ -1091,7 +1091,7 @@ func TestSSEMultipleSubscribers(t *testing.T) {
 // TestSSEConcurrentSubscribers ensures concurrent subscription updates work correctly.
 func TestSSEConcurrentSubscribers(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
-	sh := NewSubscriptionHandler()
+	sh := newSubscriptionHandler()
 	coll := newCollection("/testDB", indexFactory)
 
 	numPaths := 10
@@ -1112,7 +1112,7 @@ func TestSSEConcurrentSubscribers(t *testing.T) {
 				close(ch)
 			}()
 
-			sh.BroadcastUpdate(docPath, doc, coll)
+			sh.broadcastUpdate(docPath, doc, coll)
 
 			select {
 			case ev := <-ch:
@@ -1131,7 +1131,7 @@ func TestSSEConcurrentSubscribers(t *testing.T) {
 // TestSSEHelperFunctions validates helper functions like event IDs and parent paths.
 func TestSSEHelperFunctions(t *testing.T) {
 	t.Run("NextEventID Uniqueness", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
+		sh := newSubscriptionHandler()
 		id1 := sh.nextEventID()
 		id2 := sh.nextEventID()
 
@@ -1162,7 +1162,7 @@ func TestSSEHelperFunctions(t *testing.T) {
 	})
 
 	t.Run("EventID Concurrency", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
+		sh := newSubscriptionHandler()
 		numGoroutines := 100
 		ids := make([]string, numGoroutines)
 		var wg sync.WaitGroup
@@ -1196,7 +1196,7 @@ func TestSSESubscriberCleanup(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 
 	t.Run("Remove Single Subscriber", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
+		sh := newSubscriptionHandler()
 		doc := newDocument("/testDB/doc1", []byte(`{}`), "user1", indexFactory)
 
 		ch := make(chan sseEvent, 1)
@@ -1222,7 +1222,7 @@ func TestSSESubscriberCleanup(t *testing.T) {
 	})
 
 	t.Run("Remove One Of Multiple", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
+		sh := newSubscriptionHandler()
 		doc := newDocument("/testDB/doc1", []byte(`{}`), "user1", indexFactory)
 
 		ch1 := make(chan sseEvent, 1)

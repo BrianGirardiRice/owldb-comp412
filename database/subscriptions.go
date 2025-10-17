@@ -27,17 +27,17 @@ type subscriptionInfo struct {
 	instance interface{}   // Pointer to the specific *Document or *Collection instance
 }
 
-// SubscriptionHandler manages all SSE subscriptions for documents and collections.
-type SubscriptionHandler struct {
+// subscriptionHandler manages all SSE subscriptions for documents and collections.
+type subscriptionHandler struct {
 	docSubscribers        map[string][]subscriptionInfo // Maps document path to list of subscribers
 	collectionSubscribers map[string][]subscriptionInfo // Maps collection path to list of subscribers
 	subscribersMtx        sync.Mutex                    // Protects both subscriber maps from concurrency issues
 	eventCounter          atomic.Uint64                 // Monotonically increasing counter for unique event IDs
 }
 
-// NewSubscriptionHandler creates a new subscription manager.
-func NewSubscriptionHandler() *SubscriptionHandler {
-	return &SubscriptionHandler{
+// newSubscriptionHandler creates a new subscription manager.
+func newSubscriptionHandler() *subscriptionHandler {
+	return &subscriptionHandler{
 		docSubscribers:        make(map[string][]subscriptionInfo),
 		collectionSubscribers: make(map[string][]subscriptionInfo),
 	}
@@ -45,7 +45,7 @@ func NewSubscriptionHandler() *SubscriptionHandler {
 
 // nextEventID generates and returns a new unique event ID for SSE messages.
 // Event IDs are monotonically increasing integers.
-func (sh *SubscriptionHandler) nextEventID() string {
+func (sh *subscriptionHandler) nextEventID() string {
 	id := sh.eventCounter.Add(1)
 	return fmt.Sprintf("%d", id)
 }
@@ -53,7 +53,7 @@ func (sh *SubscriptionHandler) nextEventID() string {
 // addSubscriber adds a subscriber channel to the specified subscription map (document or collection).
 // The instance parameter is a pointer to the specific resource being subscribed to,
 // ensuring events are only sent for this particular instance.
-func (sh *SubscriptionHandler) addSubscriber(subMap map[string][]subscriptionInfo, path string, ch chan sseEvent, instance interface{}) {
+func (sh *subscriptionHandler) addSubscriber(subMap map[string][]subscriptionInfo, path string, ch chan sseEvent, instance interface{}) {
 	sh.subscribersMtx.Lock()
 	defer sh.subscribersMtx.Unlock()
 
@@ -64,7 +64,7 @@ func (sh *SubscriptionHandler) addSubscriber(subMap map[string][]subscriptionInf
 
 // removeSubscriber removes a subscriber channel from the specified subscription map.
 // If the last subscriber is removed for a path, the map entry is deleted entirely.
-func (sh *SubscriptionHandler) removeSubscriber(subMap map[string][]subscriptionInfo, path string, ch chan sseEvent) {
+func (sh *subscriptionHandler) removeSubscriber(subMap map[string][]subscriptionInfo, path string, ch chan sseEvent) {
 	sh.subscribersMtx.Lock()
 	defer sh.subscribersMtx.Unlock()
 
@@ -85,7 +85,7 @@ func (sh *SubscriptionHandler) removeSubscriber(subMap map[string][]subscription
 	}
 }
 
-// SubscribeHandler establishes an SSE connection with a client.
+// subscribeHandler establishes an SSE connection with a client.
 //
 // It sends the initial resource state (document or collection) as an update event,
 // followed by any subsequent update or delete events until the client disconnects.
@@ -94,7 +94,7 @@ func (sh *SubscriptionHandler) removeSubscriber(subMap map[string][]subscription
 //
 // For collections, if the collection is empty, no initial update event is sent.
 // The connection simply waits for document creation/modification/deletion events.
-func (sh *SubscriptionHandler) SubscribeHandler(w http.ResponseWriter, r *http.Request, resource interface{}, subscriptionPath string, isDocument bool, isCollection bool, doc *Document, coll *Collection) {
+func (sh *subscriptionHandler) subscribeHandler(w http.ResponseWriter, r *http.Request, resource interface{}, subscriptionPath string, isDocument bool, isCollection bool, doc *Document, coll *Collection) {
 	slog.Info("SSE subscription request received", "path", subscriptionPath)
 
 	// Ensure that the ResponseWriter supports flushing (required for SSE).
@@ -243,15 +243,15 @@ func (sh *SubscriptionHandler) SubscribeHandler(w http.ResponseWriter, r *http.R
 	}
 }
 
-// BroadcastUpdate sends an "update" event to all subscribers of a document
+// broadcastUpdate sends an "update" event to all subscribers of a document
 // and its parent collection.
 //
 // Only subscribers to the specific document instance will receive the event.
 // Collection subscribers only receive updates if they're subscribed to the specific
 // collection instance that contains this document.
-func (sh *SubscriptionHandler) BroadcastUpdate(docPath string, doc *Document, parentCollection *Collection) {
+func (sh *subscriptionHandler) broadcastUpdate(docPath string, doc *Document, parentCollection *Collection) {
 	if doc == nil {
-		slog.Error("BroadcastUpdate called with nil document", "path", docPath)
+		slog.Error("broadcastUpdate called with nil document", "path", docPath)
 		return
 	}
 
@@ -260,7 +260,7 @@ func (sh *SubscriptionHandler) BroadcastUpdate(docPath string, doc *Document, pa
 	// Marshal the document.
 	docJSON, err := doc.MarshalJSON()
 	if err != nil {
-		slog.Error("BroadcastUpdate: failed to marshal document", "path", docPath, "error", err)
+		slog.Error("broadcastUpdate: failed to marshal document", "path", docPath, "error", err)
 		return
 	}
 
@@ -310,22 +310,22 @@ func (sh *SubscriptionHandler) BroadcastUpdate(docPath string, doc *Document, pa
 			"totalSubs", len(sh.collectionSubscribers[collectionPath]), "sent", sentCount)
 	}
 
-	slog.Info("BroadcastUpdate completed", "docPath", docPath, "collectionPath", collectionPath, "eventID", ev.id)
+	slog.Info("broadcastUpdate completed", "docPath", docPath, "collectionPath", collectionPath, "eventID", ev.id)
 }
 
-// BroadcastDelete sends a "delete" event for a single document.
+// broadcastDelete sends a "delete" event for a single document.
 //
 // Notifies both document-level and collection-level subscribers that a document has been removed.
 // This should be called BEFORE actually deleting the document to ensure subscribers receive the event.
 // Delete events are sent to all document subscribers at the path (not instance-filtered).
 // Collection subscribers only receive the event if subscribed to the specific collection instance.
-func (sh *SubscriptionHandler) BroadcastDelete(docPath string, parentCollection *Collection) {
+func (sh *subscriptionHandler) broadcastDelete(docPath string, parentCollection *Collection) {
 	slog.Info("Broadcasting delete event", "docPath", docPath)
 
 	// Marshal the document path as the event data.
 	dataBytes, err := json.Marshal(docPath)
 	if err != nil {
-		slog.Error("BroadcastDelete: failed to marshal path", "path", docPath, "error", err)
+		slog.Error("broadcastDelete: failed to marshal path", "path", docPath, "error", err)
 		return
 	}
 
@@ -374,17 +374,17 @@ func (sh *SubscriptionHandler) BroadcastDelete(docPath string, parentCollection 
 			"totalSubs", len(sh.collectionSubscribers[collectionPath]), "sent", sentCount)
 	}
 
-	slog.Info("BroadcastDelete completed", "docPath", docPath, "collectionPath", collectionPath, "eventID", ev.id)
+	slog.Info("broadcastDelete completed", "docPath", docPath, "collectionPath", collectionPath, "eventID", ev.id)
 }
 
-// BroadcastCollectionDelete sends a "delete" event when a collection is removed.
+// broadcastCollectionDelete sends a "delete" event when a collection is removed.
 //
 // This notifies all clients subscribed to that specific collection instance.
 // This should be called before actually deleting the collection to ensure subscribers receive the event.
 // Delete events are instance-filtered - only subscribers to this exact collection instance receive it.
-func (sh *SubscriptionHandler) BroadcastCollectionDelete(collectionPath string, coll *Collection) {
+func (sh *subscriptionHandler) broadcastCollectionDelete(collectionPath string, coll *Collection) {
 	if coll == nil {
-		slog.Error("BroadcastCollectionDelete called with nil collection", "path", collectionPath)
+		slog.Error("broadcastCollectionDelete called with nil collection", "path", collectionPath)
 		return
 	}
 
@@ -393,7 +393,7 @@ func (sh *SubscriptionHandler) BroadcastCollectionDelete(collectionPath string, 
 	// Marshal the collection path.
 	dataBytes, err := json.Marshal(collectionPath)
 	if err != nil {
-		slog.Error("BroadcastCollectionDelete: failed to marshal path", "path", collectionPath, "error", err)
+		slog.Error("broadcastCollectionDelete: failed to marshal path", "path", collectionPath, "error", err)
 		return
 	}
 
@@ -425,14 +425,14 @@ func (sh *SubscriptionHandler) BroadcastCollectionDelete(collectionPath string, 
 		}
 	}
 	slog.Debug("Sent to collection subscribers", "collectionPath", collectionPath, "count", subCount)
-	slog.Info("BroadcastCollectionDelete completed", "collectionPath", collectionPath, "eventID", ev.id)
+	slog.Info("broadcastCollectionDelete completed", "collectionPath", collectionPath, "eventID", ev.id)
 }
 
 // sendToSubscribers sends an SSE event to subscribers in the provided list.
 // Only sends to subscribers whose instance matches.
 //
 // If a subscriber's channel is full, the event is dropped and a warning is logged.
-func (sh *SubscriptionHandler) sendToSubscribers(subs []subscriptionInfo, ev sseEvent, instance interface{}) {
+func (sh *subscriptionHandler) sendToSubscribers(subs []subscriptionInfo, ev sseEvent, instance interface{}) {
 	for _, sub := range subs {
 		// Only send if this is the same instance they subscribed to.
 		if sub.instance != instance {

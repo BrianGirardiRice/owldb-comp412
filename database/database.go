@@ -105,7 +105,7 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 			"url_path", path,
 			"parts", parts)
 
-		rd.subscriptions.SubscribeHandler(w, r, file, subscriptionPath, isDocument, isCollection, document, collection)
+		rd.subscriptions.subscribeHandler(w, r, file, subscriptionPath, isDocument, isCollection, document, collection)
 		return
 	}
 
@@ -436,7 +436,7 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 		}
 
 		slog.Info("Broadcasting document update", "path", fullDocPath)
-		rd.subscriptions.BroadcastUpdate(fullDocPath, document, collection)
+		rd.subscriptions.broadcastUpdate(fullDocPath, document, collection)
 
 	} else if isDocument {
 		// Parent is a Document. Uploading collection.
@@ -467,7 +467,7 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 		// Shouldn't broadcast collection creation for a document
 		//fullDocPath := "/" + databaseName + document.getPath()
 		//slog.Info("Broadcasting document update", "path", fullDocPath)
-		//BroadcastUpdate(fullDocPath, document)
+		//broadcastUpdate(fullDocPath, document)
 
 	} else {
 		slog.Error("Delete path does not lead to valid document or collection", "trimmed_path", trimmed_path)
@@ -589,7 +589,7 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 	// Broadcast the update
 	fullDocPath := "/" + databaseName + updatedDoc.getPath()
 	slog.Info("Broadcasting document update after patch", "path", fullDocPath)
-	rd.subscriptions.BroadcastUpdate(fullDocPath, updatedDoc, parentCollection)
+	rd.subscriptions.broadcastUpdate(fullDocPath, updatedDoc, parentCollection)
 }
 
 // patchDocument applies a set of patch operations to a document atomically. It uses
@@ -825,7 +825,7 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 		}
 
 		// Construct the full path for broadcast
-		// The subscription path should match what was used in SubscribeHandler
+		// The subscription path should match what was used in subscribeHandler
 		fullDocPath := "/" + strings.Join(parts[1:], "/")
 
 		slog.Info("Broadcasting document delete",
@@ -847,7 +847,7 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 		rd.subscriptions.subscribersMtx.Unlock()
 
 		// Broadcast before deleting
-		rd.subscriptions.BroadcastDelete(fullDocPath, collection)
+		rd.subscriptions.broadcastDelete(fullDocPath, collection)
 
 		deleted, err := collection.deleteDocument(childName)
 		if err != nil {
@@ -893,7 +893,7 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 
 		// IMPORTANT: Broadcast BEFORE deleting so subscribers receive the event
 		// Pass the actual collection instance for instance tracking
-		rd.subscriptions.BroadcastCollectionDelete(fullCollPath, coll)
+		rd.subscriptions.broadcastCollectionDelete(fullCollPath, coll)
 		deleted, err := document.deleteCollection(childName)
 		if err != nil {
 			slog.Error("deleteCollection: internal error", "error", err, "collection", childName)

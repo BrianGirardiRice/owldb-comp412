@@ -33,13 +33,13 @@ func (d *baseDocument) getChildCollectionByName(name string) (c *Collection, exi
 // rootDocument represents the root containing all databases.
 type rootDocument struct {
 	baseDocument                       // Base functionality embeded by all document types.
-	subscriptions *SubscriptionHandler // Handles clients subscribed to document changes
+	subscriptions *subscriptionHandler // Handles clients subscribed to document changes
 }
 
 // NewRootDocument creates and returns a new RootDocument.
 // The factory parameter enables dependency injection of the index implementation.
 func NewRootDocument(factory indexFactory) *rootDocument {
-	return &rootDocument{baseDocument: newBaseDocument(factory), subscriptions: NewSubscriptionHandler()}
+	return &rootDocument{baseDocument: newBaseDocument(factory), subscriptions: newSubscriptionHandler()}
 }
 
 // createDatabaseCollection creates or replaces a top-level Collection under the
