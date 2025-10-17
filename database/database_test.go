@@ -3613,7 +3613,7 @@ func TestGetParentPath(t *testing.T) {
 }
 
 
-// // CONCURRENCY TESTS - are they needed?
+// // CONCURRENCY TESTS - are they needed? We can check this during meeting
 
 
 // TestSSEBroadcastRaceConditions tests for race conditions in broadcasting
