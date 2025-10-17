@@ -612,7 +612,8 @@ func patchDocument(w http.ResponseWriter, parentCollection *Collection, document
 	_, err := parentCollection.index.Upsert(documentName, func(key string, currDoc *Document, exists bool) (*Document, error) {
 		if !exists {
 			slog.Error("patchDocument failed — not found")
-			http.Error(w, "Document not found", http.StatusNotFound)
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte("Document not found"))
 			skipResponse = true
 			return nil, fmt.Errorf("patchDocument failed — not found")
 		}
@@ -630,7 +631,8 @@ func patchDocument(w http.ResponseWriter, parentCollection *Collection, document
 		var currentDoc jsondata.JSONValue
 		if err := json.Unmarshal(currentDocBytes, &currentDoc); err != nil {
 			slog.Error("Internal error: could not parse current document.")
-			http.Error(w, "Document not found", http.StatusInternalServerError)
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte("Could not parse current document"))
 			skipResponse = true
 			return nil, fmt.Errorf("Internal error: could not parse current document.")
 		}
@@ -652,7 +654,8 @@ func patchDocument(w http.ResponseWriter, parentCollection *Collection, document
 		patchedBytes, err := json.Marshal(patchedDoc)
 		if err != nil {
 			slog.Error("Internal error: could not serialize patched document.")
-			http.Error(w, "Document not found", http.StatusInternalServerError)
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte("Could not serialize patched document"))
 			skipResponse = true
 			return nil, fmt.Errorf("Internal error: could not serialize patched document.")
 		}
@@ -685,7 +688,6 @@ func patchDocument(w http.ResponseWriter, parentCollection *Collection, document
 			slog.Info("Patch applied successfully", "path", documentPath)
 		}
 
-		w.Header().Set("Location", documentURI)
 		responseBytes, _ := json.Marshal(response)
 		w.Header().Set("Location", documentURI)
 		w.WriteHeader(http.StatusOK)
