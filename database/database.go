@@ -102,8 +102,6 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 	if isCollection {
 		// Getting All Documents in Collection
 		// We need to Marshal each document, and then append them all to a list
-		// json.RawMessage is basically []byte but doesn't get double encoded
-		// TODO: Let's make this of type JSONValue instead ?
 		allDocsJson := make([]json.RawMessage, 0)
 		docs, err := collection.queryCollection(start, end)
 		if err != nil {
@@ -206,7 +204,7 @@ func (rd *rootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 	//Generate random name (32 bytes)
 	var fileName string
 	for {
-		randName, err := generateToken(32)
+		randName, err := genDocName(32)
 		if err != nil {
 			slog.Error("Post: error generating document name:")
 			http.Error(w, "Error generating name for document", http.StatusInternalServerError)
@@ -353,8 +351,6 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 			return
 		}
 
-		//TODO: CHOOSE BETWEEN ONE OF THESE TWO
-
 		// Validate the document against the provided schema (only if schema is not nil).
 		if schema != nil {
 			if err := docValue.Validate(schema); err != nil {
@@ -364,13 +360,6 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 				return
 			}
 		}
-		// Validate the document against the provided schema.
-		// if err := docValue.Validate(schema); err != nil {
-		// 	slog.Error("document failed schema validation", "error", err)
-		// 	validationErr := fmt.Sprintf(`{"error": "document failed validation: %s"}`, err)
-		// 	http.Error(w, validationErr, http.StatusBadRequest)
-		// 	return
-		// }
 
 		document, replaced := collection.upsertDocument(fileName, bytes, username)
 		slog.Info("Setting Location header")
@@ -669,11 +658,9 @@ func (rd *rootDocument) deleteDatabase(w http.ResponseWriter, r *http.Request, u
 		slog.Error("JSON marshaling failed", "database", databaseName, "error", err)
 		http.Error(w, "Internal error.", http.StatusInternalServerError)
 	}
+	slog.Info("Database deleted successfully", "name", databaseName)
 	w.WriteHeader(http.StatusNoContent)
 	w.Write(response)
-
-	//Unsure if we should return a message or not
-	w.Write([]byte(`{"message": "Database deleted successfully."}`))
 }
 
 // deletePath deletes a document or collection at the specified nested path.
@@ -764,7 +751,6 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 
 	} else if isDocument {
 		// Parent is a Document. Deleting Collection
-
 		// Check if collection exists before trying to delete
 		coll, exists := document.getChildCollectionByName(childName)
 		if !exists {
@@ -817,18 +803,17 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 		http.Error(w, "Internal error.", http.StatusInternalServerError)
 		return
 	}
-	//MEETING TODO: Do we want this more specific?
-	slog.Info("Delete: success")
+	slog.Info("Deleted file successfully", "path", "/"+strings.Join(parts[1:], "/"))
 	w.WriteHeader(http.StatusNoContent)
 	w.Write(response)
 }
 
-// generateToken creates a cryptographically secure random string of n bytes,
+// genDocName creates a cryptographically secure random string of n bytes,
 // encoded in URL-safe base64 form. Used here for assigning document names.
 //
-// Returns the token string and an error if generation fails. If n <= 0, defaults to 32 bytes.
-// TODO: Find a way to not write this code twice.
-func generateToken(n int) (string, error) {
+// Returns the token string and an error if generation fails. If n <= 0, defaults
+// to 32 bytes.
+func genDocName(n int) (string, error) {
 	if n <= 0 {
 		n = 32
 	}
