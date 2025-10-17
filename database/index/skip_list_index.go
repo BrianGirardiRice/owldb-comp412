@@ -481,7 +481,6 @@ func (s *SkipListIndex[K, V]) Query(ctx context.Context, start K, end K) (iter.S
 		// If timestamp unchanged, we have a consistent snapshot
 		if timestamp1 == timestamp2 {
 			// We need to return a iter.Seq2[K, V]
-			// https://pkg.go.dev/iter
 			// type Seq2[K, V any] func(yield func(K, V) bool)
 			seq := func(yield func(K, V) bool) {
 				for _, result := range results {

@@ -32,8 +32,8 @@ func (d *baseDocument) getChildCollectionByName(name string) (c *Collection, exi
 
 // rootDocument represents the root containing all databases.
 type rootDocument struct {
-	baseDocument
-	subscriptions *SubscriptionHandler
+	baseDocument                       // Base functionality embeded by all document types.
+	subscriptions *SubscriptionHandler // Handles clients subscribed to document changes
 }
 
 // NewRootDocument creates and returns a new RootDocument.
@@ -74,10 +74,10 @@ func (rd *rootDocument) deleteDatabaseCollection(name string) (deleted bool) {
 // Meta stores metadata for a Document, such as creation and modification details.
 // It is automatically maintained by the Document whenever its contents are updated.
 type Meta struct {
-	createdBy      string
-	createdAt      int64
-	lastModifiedBy string
-	lastModifiedAt int64
+	createdBy      string // Username of the creator
+	createdAt      int64  // Creation timestamp
+	lastModifiedBy string // Username or ID of the last modifier
+	lastModifiedAt int64  // Last modification timestamp
 }
 
 // MarshalJSON converts the Meta struct into JSON with exported field names.
@@ -108,12 +108,11 @@ func (m Meta) MarshalJSON() ([]byte, error) {
 // It can contain nested child collections. Access to document data is
 // synchronized to ensure thread safety.
 type Document struct {
-	baseDocument
+	baseDocument // Base functionality embeded by all document types.
 
-	//mtx  sync.RWMutex // Mutex to protect the document's own data fields.
 	path string // The path of a document begins with the "/" after the database
-	doc  []byte //Raw JSON bytes
-	meta Meta
+	doc  []byte // Raw JSON bytes
+	meta Meta   // Metadata for the document
 }
 
 // newDocument creates a new Document with the specified path, JSON data,

@@ -33,8 +33,8 @@ import (
 // This enables dependency injection - the concrete index implementation
 // is provided by the caller, main, rather than hardcoded here.
 type indexFactory interface {
-	NewDocumentIndex() DBIndex[string, *Document]
-	NewCollectionIndex() DBIndex[string, *Collection]
+	NewDocumentIndex() DBIndex[string, *Document]     // Creates an index for documents
+	NewCollectionIndex() DBIndex[string, *Collection] // Creates an index for collections
 }
 
 // DBIndex defines the interface used by the databsae to manage indexed data.
@@ -42,9 +42,18 @@ type indexFactory interface {
 // It is dependency-injected so different index implementations can be used
 // without changing database logic.
 type DBIndex[K cmp.Ordered, V any] interface {
+	// Upsert inserts a new value or updates an existing one atomically.
+	// The callback receives the current value (if any) and returns the new
+	// value
 	Upsert(key K, onUpsert func(key K, currValue V, exists bool) (newValue V, err error)) (updated bool, err error)
+	// Remove deletes the value for a key, invoking a callback with the removed
+	// value. Returns the removed value, a boolean indicating if a value was
+	// removed, and an error.
 	Remove(key K, onRemove func(key K, currValue V) (err error)) (removedValue V, removed bool, err error)
+	// Find looks up a value by key. Returns the value and whether it was found.
 	Find(key K) (foundValue V, found bool)
+	// Query returns a sequence of key-value pairs within the range [start, end].
+	// Useful for iterating or range queries.
 	Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error)
 }
 

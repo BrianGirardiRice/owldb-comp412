@@ -11,7 +11,7 @@ import (
 // This is the concrete implementation that connects the database package
 // to the index package doing dependency injection.
 type SkipListIndexFactory struct {
-	maxLevel int
+	maxLevel int // Maximum height of skip lists created by this factory
 }
 
 // NewSkipListIndexFactory creates a new SkipListIndexFactory with the specified

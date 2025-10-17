@@ -9,9 +9,9 @@ import (
 // Handler routes HTTP requests for CRUD operations on a database, applying
 // JSON schema validation and authentication.
 type Handler struct {
-	db     IDatabase
-	schema *jsonschema.Schema
-	auth   IAuth
+	db     IDatabase          // The database instance to operate on, implementing IDatabase
+	schema *jsonschema.Schema // JSON schema used to validate request bodies
+	auth   IAuth              // Authentication provider to verify users/bearer tokens
 }
 
 // IDatabase defines the basic CRUD interface that a database implementation

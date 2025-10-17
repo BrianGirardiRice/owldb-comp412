@@ -11,25 +11,25 @@ import (
 // tokenStore defines an interface for managing authentication tokens.
 // The storage mechanism is abstract, enabling different implementations
 type tokenStore interface {
-	Save(token string, user string, expiry time.Time) error
-	Get(token string) (token, bool, error)
-	Delete(token string) (bool, error)
+	Save(token string, user string, expiry time.Time) error // Save stores a token for a user with an expiry time
+	Get(token string) (token, bool, error)                  // Get retrieves a token and its metadata, returning false if not found
+	Delete(token string) (bool, error)                      // Delete removes a token, returning true if it existed
 }
 
 // token represents an issued authentication token along with its metadata.
 // (user and expiry time).
 type token struct {
-	user      string
-	createdAt time.Time
-	expiry    time.Time
+	user      string    // Represents the user associated with the token
+	createdAt time.Time // The time when the token was created
+	expiry    time.Time // The time when the token becomes invalid
 }
 
 // tokenStorage is an in-memory implementation of tokenStore.
 // It is safe for concurrent use. It automatically removes expired tokens
 // every 30 minutes via a background cleanup goroutine.
 type tokenStorage struct {
-	mtx    sync.RWMutex
-	tokens map[string]token
+	mtx    sync.RWMutex     // Protects concurrent access to the tokens map
+	tokens map[string]token // Maps token strings to their token metadata
 }
 
 // NewTokenStorage constructs and returns a new tokenStorage. It launches a cleanup
