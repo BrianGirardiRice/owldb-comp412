@@ -9,52 +9,66 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// Mock database that just writes the method name to verify routing works
+// mockDatabase is a simple in-memory implementation of the DB interface for
+// testing. Each method writes its HTTP method name to the response body to
+// verify routing.
 type mockDatabase struct{}
 
+// Get is a mock implementation that responds with "GET" to any request.
 func (m *mockDatabase) Get(w http.ResponseWriter, r *http.Request, username string) {
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("GET"))
 }
 
+// Post is a mock implementation that responds with "POST" to any request.
 func (m *mockDatabase) Post(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("POST"))
 }
 
+// Put is a mock implementation that responds with "PUT" to any request.
 func (m *mockDatabase) Put(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("PUT"))
 }
 
+// Delete is a mock implementation that responds with "DELETE" to any request.
 func (m *mockDatabase) Delete(w http.ResponseWriter, r *http.Request, username string) {
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("DELETE"))
 }
 
+// Patch is a mock implementation that responds with "PATCH" to any request.
 func (m *mockDatabase) Patch(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("PATCH"))
 }
 
-// Mock Auth that always validates successfully
+// mockAuth is a test implementation of the IAuth interface. It tracks whether
+// Login or Logout have been called and provides token validation for testing
+// authentication.
 type mockAuth struct {
 	loginCalled  bool
 	logoutCalled bool
 }
 
+// Login records that the login method was called and responds with "LOGIN".
 func (a *mockAuth) Login(w http.ResponseWriter, r *http.Request) {
 	a.loginCalled = true
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("LOGIN"))
 }
 
+// Logout records that the login method was called and responds with "LOGOUT".
 func (a *mockAuth) Logout(w http.ResponseWriter, r *http.Request) {
 	a.logoutCalled = true
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("LOGOUT"))
 }
 
+// ValidateToken returns a username if the token is "valid_token", false
+// otherwise. This allows tests to simulate authenticated and unauthenticated
+// requests.
 func (a *mockAuth) ValidateToken(token string) (string, bool) {
 	if token == "valid_token" {
 		return "test_user", true
@@ -62,6 +76,9 @@ func (a *mockAuth) ValidateToken(token string) (string, bool) {
 	return "", false
 }
 
+// TestOptionsMiddleware verifies that the OPTIONS HTTP method works correctly,
+// including setting the Allow header, CORS headers, and Access-Control-Allow-*
+// headers.
 func TestOptionsMiddleware(t *testing.T) {
 	db := &mockDatabase{}
 	auth := &mockAuth{}
@@ -90,6 +107,8 @@ func TestOptionsMiddleware(t *testing.T) {
 	}
 }
 
+// TestRouting_GET verifies that a GET request to /v1/{db}/{doc} is routed
+// to the database Get method and requires valid authentication.
 func TestRouting_GET(t *testing.T) {
 	db := &mockDatabase{}
 	auth := &mockAuth{}
@@ -110,6 +129,8 @@ func TestRouting_GET(t *testing.T) {
 	}
 }
 
+// TestRouting_POST verifies that a POST request to /v1/{db}/ is routed
+// to the database Post method and requires valid authentication.
 func TestRouting_POST(t *testing.T) {
 	db := &mockDatabase{}
 	auth := &mockAuth{}
@@ -130,6 +151,8 @@ func TestRouting_POST(t *testing.T) {
 	}
 }
 
+// TestRouting_PUT verifies that a PUT request to /v1/{db}/{doc} is routed to the
+// database Put method and requires valid authentication.
 func TestRouting_PUT(t *testing.T) {
 	db := &mockDatabase{}
 	auth := &mockAuth{}
@@ -150,6 +173,8 @@ func TestRouting_PUT(t *testing.T) {
 	}
 }
 
+// TestRouting_DELETE verifies that a DELETE request to /v1/{db}/{doc} is routed
+// to the database Delete method and requires valid authentication.
 func TestRouting_DELETE(t *testing.T) {
 	db := &mockDatabase{}
 	auth := &mockAuth{}
@@ -170,6 +195,8 @@ func TestRouting_DELETE(t *testing.T) {
 	}
 }
 
+// TestRouting_PATCH verifies that a PATCH request to /v1/{db}/{doc} is routed
+// to the database Patch method and requires valid authentication.
 func TestRouting_PATCH(t *testing.T) {
 	db := &mockDatabase{}
 	auth := &mockAuth{}
@@ -190,6 +217,8 @@ func TestRouting_PATCH(t *testing.T) {
 	}
 }
 
+// TestAuthenticationRequired verifies that a request without an Authorization
+// header is rejected with HTTP 401 Unauthorized.
 func TestAuthenticationRequired(t *testing.T) {
 	db := &mockDatabase{}
 	auth := &mockAuth{}
@@ -207,6 +236,8 @@ func TestAuthenticationRequired(t *testing.T) {
 	}
 }
 
+// TestInvalidToken verifies that requests with an invalid token are rejected
+// with HTTP 401 Unauthorized.
 func TestInvalidToken(t *testing.T) {
 	db := &mockDatabase{}
 	auth := &mockAuth{}
@@ -224,6 +255,8 @@ func TestInvalidToken(t *testing.T) {
 	}
 }
 
+// TestUnsupportedMethod verifies that unsupported HTTP methods return HTTP 405
+// Method Not Allowed.
 func TestUnsupportedMethod(t *testing.T) {
 	db := &mockDatabase{}
 	auth := &mockAuth{}
@@ -241,7 +274,8 @@ func TestUnsupportedMethod(t *testing.T) {
 	}
 }
 
-// Test POST /auth - Login (no authentication required)
+// TestAuthLogin verifies that POST /auth triggers the Login method on the
+// authentication provider, even if no Authorization token is provided.
 func TestAuthLogin(t *testing.T) {
 	db := &mockDatabase{}
 	auth := &mockAuth{}
@@ -264,7 +298,8 @@ func TestAuthLogin(t *testing.T) {
 	}
 }
 
-// Test DELETE /auth - Logout (requires authentication)
+// TestAuthLogout verifies that DELETE /auth triggers the Logout method on the
+// authentication provider when a valid Authorization token is provided.
 func TestAuthLogout(t *testing.T) {
 	db := &mockDatabase{}
 	auth := &mockAuth{}
@@ -288,7 +323,8 @@ func TestAuthLogout(t *testing.T) {
 	}
 }
 
-// Test DELETE /auth without authentication
+// TestAuthLogoutWithoutToken verifies that DELETE /auth without a valid token
+// does not call Logout and returns HTTP 401 Unauthorized.
 func TestAuthLogoutWithoutToken(t *testing.T) {
 	db := &mockDatabase{}
 	auth := &mockAuth{}
@@ -308,7 +344,8 @@ func TestAuthLogoutWithoutToken(t *testing.T) {
 	}
 }
 
-// Test unsupported method on /auth route
+// TestAuthUnsupportedMethod verifies that unsupported methods on /auth
+// return HTTP 405 Method Not Allowed.
 func TestAuthUnsupportedMethod(t *testing.T) {
 	db := &mockDatabase{}
 	auth := &mockAuth{}
