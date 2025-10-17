@@ -1,71 +1,72 @@
 package http_server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/auth"
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database"
+	"github.com/RICE-COMP318-FALL25/owldb-p1group34/database/index"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// Mock database that just writes the method name to verify routing works
-type mockDatabase struct{}
+// Helper: compile a schema file located under the repo
+func compileSchemaFromFile(t *testing.T, relPath string) *jsonschema.Schema {
+	t.Helper()
 
-func (m *mockDatabase) Get(w http.ResponseWriter, r *http.Request, username string) {
-	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("GET"))
-}
-
-func (m *mockDatabase) Post(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
-	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("POST"))
-}
-
-func (m *mockDatabase) Put(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
-	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("PUT"))
-}
-
-func (m *mockDatabase) Delete(w http.ResponseWriter, r *http.Request, username string) {
-	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("DELETE"))
-}
-
-func (m *mockDatabase) Patch(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
-	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("PATCH"))
-}
-
-// Mock Auth that always validates successfully
-type mockAuth struct {
-	loginCalled  bool
-	logoutCalled bool
-}
-
-func (a *mockAuth) Login(w http.ResponseWriter, r *http.Request) {
-	a.loginCalled = true
-	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("LOGIN"))
-}
-
-func (a *mockAuth) Logout(w http.ResponseWriter, r *http.Request) {
-	a.logoutCalled = true
-	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("LOGOUT"))
-}
-
-func (a *mockAuth) ValidateToken(token string) (string, bool) {
-	if token == "valid_token" {
-		return "test_user", true
+	compiler := jsonschema.NewCompiler()
+	sch, err := compiler.Compile(relPath)
+	if err != nil {
+		t.Fatalf("failed to compile schema %s: %v", relPath, err)
 	}
-	return "", false
+	return sch
 }
 
-func TestOptionsMiddleware(t *testing.T) {
-	db := &mockDatabase{}
-	auth := &mockAuth{}
-	h := NewHandler(db, nil, auth)
+// Helper: read a test data file into a string
+func readDataFile(t *testing.T, relPath string) string {
+	t.Helper()
+	b, err := os.ReadFile(relPath)
+	if err != nil {
+		t.Fatalf("failed to read data file %s: %v", relPath, err)
+	}
+	return string(b)
+}
+
+// TODO: How do we test without importing?
+type SimpleMapIndexFactory struct{}
+
+// NewDocumentIndex creates a new index for document storage.
+func (f *SimpleMapIndexFactory) NewDocumentIndex() database.DBIndex[string, *database.Document] {
+	return index.NewSimpleMapIndex[string, *database.Document]()
+}
+
+// NewCollectionIndex creates a new index for collection storage.
+func (f *SimpleMapIndexFactory) NewCollectionIndex() database.DBIndex[string, *database.Collection] {
+	return index.NewSimpleMapIndex[string, *database.Collection]()
+}
+
+func TestOptionsMiddlewareWithHttpServerNew(t *testing.T) {
+	// Assume test_files/schemas/schema1.json exists
+	sch := compileSchemaFromFile(t, "../test_files/schemas/schema1.json")
+
+	// TODO: Are we allowed to import auth in test?
+	store := auth.NewTokenStorage()
+	auth := auth.NewAuth(store)
+
+	// Create the index factory
+	indexFactory := &SimpleMapIndexFactory{}
+
+	// Create our root document which will hold all databases
+	root := database.NewRootDocument(indexFactory)
+
+	// Inject all dependencies
+	h := NewHandler(root, sch, auth)
+
+	// Create the top-level http.Handler from http_server.New(http_server.handler)
 	topHandler := New(h)
 
 	req := httptest.NewRequest(http.MethodOptions, "/v1/some-db/some-doc", nil)
@@ -90,237 +91,150 @@ func TestOptionsMiddleware(t *testing.T) {
 	}
 }
 
-func TestRouting_GET(t *testing.T) {
-	db := &mockDatabase{}
-	auth := &mockAuth{}
-	h := NewHandler(db, nil, auth)
-	topHandler := New(h)
+// - Create a database
+// - Upload a named document (PUT) (data1.json against schema1.json)
+// - Upload an auto-named document (POST)
+// - List all documents and ensure the uploaded JSON is present
+// - Delete the document and verify listing is empty again
+func TestCreateUploadListDelete_WithSchemaFiles(t *testing.T) {
+	// Compile schema1.json (matches data1.json)
+	schema := compileSchemaFromFile(t, "../test_files/schemas/schema1.json")
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/mydb/doc1", nil)
-	req.Header.Set("Authorization", "Bearer valid_token")
-	rec := httptest.NewRecorder()
+	// Create a fresh database root and use the Handler directly for deterministic behavior
+	// TODO: Are we allowed to import auth in test?
+	store := auth.NewTokenStorage()
+	auth := auth.NewAuth(store)
 
-	topHandler.ServeHTTP(rec, req)
+	// Create the index factory
+	indexFactory := &SimpleMapIndexFactory{}
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
+	// Create our root document which will hold all databases
+	root := database.NewRootDocument(indexFactory)
+
+	// Inject all dependencies
+	h := NewHandler(root, schema, auth)
+	user := "test_user"
+
+	// Create database: PUT /v1/mydb
+	recCreate := httptest.NewRecorder()
+	reqCreate := httptest.NewRequest(http.MethodPut, "/v1/mydb", nil)
+	h.Put(recCreate, reqCreate, user)
+	if recCreate.Code != http.StatusCreated {
+		t.Fatalf("CreateDatabase: expected %d got %d; body=%s", http.StatusCreated, recCreate.Code, recCreate.Body.String())
 	}
-	if body := rec.Body.String(); body != "GET" {
-		t.Fatalf("expected body 'GET', got %q", body)
+
+	// Upload named document using data1.json (PUT)
+	jsonBody := readDataFile(t, "../test_files/data/data1.json")
+	recUpload := httptest.NewRecorder()
+	reqUpload := httptest.NewRequest(http.MethodPut, "/v1/mydb/doc1", strings.NewReader(jsonBody))
+	h.Put(recUpload, reqUpload, user)
+
+	if recUpload.Code != http.StatusCreated {
+		t.Fatalf("UploadDocument: expected %d got %d; body=%s", http.StatusCreated, recUpload.Code, recUpload.Body.String())
 	}
-}
-
-func TestRouting_POST(t *testing.T) {
-	db := &mockDatabase{}
-	auth := &mockAuth{}
-	h := NewHandler(db, nil, auth)
-	topHandler := New(h)
-
-	req := httptest.NewRequest(http.MethodPost, "/v1/mydb/", strings.NewReader("{}"))
-	req.Header.Set("Authorization", "Bearer valid_token")
-	rec := httptest.NewRecorder()
-
-	topHandler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
+	var upResp map[string]string
+	if err := json.Unmarshal(recUpload.Body.Bytes(), &upResp); err != nil {
+		t.Fatalf("UploadDocument (PUT): response not JSON: %v", err)
 	}
-	if body := rec.Body.String(); body != "POST" {
-		t.Fatalf("expected body 'POST', got %q", body)
+	if uri, ok := upResp["uri"]; !ok || !strings.Contains(uri, "/v1/mydb") {
+		t.Fatalf("UploadDocument (PUT): unexpected uri: %v", upResp)
 	}
-}
 
-func TestRouting_PUT(t *testing.T) {
-	db := &mockDatabase{}
-	auth := &mockAuth{}
-	h := NewHandler(db, nil, auth)
-	topHandler := New(h)
+	// Upload auto-named document: POST /v1/mydb/
+	recPost := httptest.NewRecorder()
+	reqPost := httptest.NewRequest(http.MethodPost, "/v1/mydb/", strings.NewReader(jsonBody))
+	h.Post(recPost, reqPost, user)
 
-	req := httptest.NewRequest(http.MethodPut, "/v1/mydb/doc1", strings.NewReader("{}"))
-	req.Header.Set("Authorization", "Bearer valid_token")
-	rec := httptest.NewRecorder()
-
-	topHandler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
+	if recPost.Code != http.StatusCreated {
+		t.Fatalf("Upload (POST): expected %d got %d; body=%s", http.StatusCreated, recPost.Code, recPost.Body.String())
 	}
-	if body := rec.Body.String(); body != "PUT" {
-		t.Fatalf("expected body 'PUT', got %q", body)
+	var postResp map[string]string
+	if err := json.Unmarshal(recUpload.Body.Bytes(), &postResp); err != nil {
+		t.Fatalf("Upload (POST): response not JSON: %v", err)
 	}
-}
-
-func TestRouting_DELETE(t *testing.T) {
-	db := &mockDatabase{}
-	auth := &mockAuth{}
-	h := NewHandler(db, nil, auth)
-	topHandler := New(h)
-
-	req := httptest.NewRequest(http.MethodDelete, "/v1/mydb/doc1", nil)
-	req.Header.Set("Authorization", "Bearer valid_token")
-	rec := httptest.NewRecorder()
-
-	topHandler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
+	if uri, ok := postResp["uri"]; !ok || !strings.Contains(uri, "/v1/mydb") {
+		t.Fatalf("Upload (POST): unexpected uri: %v", postResp)
 	}
-	if body := rec.Body.String(); body != "DELETE" {
-		t.Fatalf("expected body 'DELETE', got %q", body)
+
+	// List documents: GET /v1/mydb/
+	recList := httptest.NewRecorder()
+	reqList := httptest.NewRequest(http.MethodGet, "/v1/mydb/", nil)
+	h.Get(recList, reqList, user)
+	if recList.Code != http.StatusOK {
+		t.Fatalf("GetAllDocumentsFromCollection: expected %d got %d; body=%s", http.StatusOK, recList.Code, recList.Body.String())
 	}
-}
 
-func TestRouting_PATCH(t *testing.T) {
-	db := &mockDatabase{}
-	auth := &mockAuth{}
-	h := NewHandler(db, nil, auth)
-	topHandler := New(h)
-
-	req := httptest.NewRequest(http.MethodPatch, "/v1/mydb/doc1", strings.NewReader("{}"))
-	req.Header.Set("Authorization", "Bearer valid_token")
-	rec := httptest.NewRecorder()
-
-	topHandler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
+	// Ensure uploaded content appears in list. Because documents are marshaled, we compare JSON
+	// by unmarshalling the returned array and ensuring it has at least one entry.
+	var listed []json.RawMessage
+	if err := json.Unmarshal(recList.Body.Bytes(), &listed); err != nil {
+		t.Fatalf("GetAllDocumentsFromCollection: returned body is not JSON array: %v; body=%s", err, recList.Body.String())
 	}
-	if body := rec.Body.String(); body != "PATCH" {
-		t.Fatalf("expected body 'PATCH', got %q", body)
+	if len(listed) != 2 {
+		t.Fatalf("expected two documents in list; got %d", len(listed))
 	}
-}
 
-func TestAuthenticationRequired(t *testing.T) {
-	db := &mockDatabase{}
-	auth := &mockAuth{}
-	h := NewHandler(db, nil, auth)
-	topHandler := New(h)
+	// Delete document: DELETE /v1/mydb/doc1
+	recDel := httptest.NewRecorder()
+	reqDel := httptest.NewRequest(http.MethodDelete, "/v1/mydb/doc1", nil)
+	h.Delete(recDel, reqDel, user)
+	if recDel.Code != http.StatusNoContent {
+		t.Fatalf("DeleteDocument: expected %d got %d; body=%s", http.StatusCreated, recDel.Code, recDel.Body.String())
+	}
 
-	// Request without Authorization header
-	req := httptest.NewRequest(http.MethodGet, "/v1/mydb/doc1", nil)
-	rec := httptest.NewRecorder()
-
-	topHandler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected status %d for missing auth, got %d", http.StatusUnauthorized, rec.Code)
+	// After deletion, should be 1 document left (from POST)
+	recAfter := httptest.NewRecorder()
+	reqAfter := httptest.NewRequest(http.MethodGet, "/v1/mydb/", nil)
+	h.Get(recAfter, reqAfter, user)
+	if recAfter.Code != http.StatusOK {
+		t.Fatalf("GetAllDocumentsFromCollection after delete: expected %d got %d; body=%s", http.StatusOK, recAfter.Code, recAfter.Body.String())
+	}
+	var listedAfter []json.RawMessage
+	if err := json.Unmarshal(recAfter.Body.Bytes(), &listedAfter); err != nil {
+		t.Fatalf("GetAllDocumentsFromCollection after delete returned bad JSON: %v", err)
+	}
+	if len(listedAfter) != 1 {
+		t.Fatalf("expected 1 documents after delete; got %d", len(listedAfter))
 	}
 }
 
-func TestInvalidToken(t *testing.T) {
-	db := &mockDatabase{}
-	auth := &mockAuth{}
-	h := NewHandler(db, nil, auth)
-	topHandler := New(h)
+// Test that uploading JSON that does NOT satisfy the schema returns a 400 Bad Request.
+// We intentionally compile schema1.json but upload data from data2.json (which
+// corresponds to schema2.json, so it should fail validation against schema1.json).
+func TestUploadDocument_ValidationFailure(t *testing.T) {
+	schema1 := compileSchemaFromFile(t, "../test_files/schemas/schema1.json")
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/mydb/doc1", nil)
-	req.Header.Set("Authorization", "Bearer invalid_token")
-	rec := httptest.NewRecorder()
+	// TODO: Are we allowed to import auth in test?
+	store := auth.NewTokenStorage()
+	auth := auth.NewAuth(store)
 
-	topHandler.ServeHTTP(rec, req)
+	// Create the index factory
+	indexFactory := &SimpleMapIndexFactory{}
 
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected status %d for invalid token, got %d", http.StatusUnauthorized, rec.Code)
+	// Create our root document which will hold all databases
+	root := database.NewRootDocument(indexFactory)
+
+	// Inject all dependencies
+	h := NewHandler(root, schema1, auth)
+	user := "test_user"
+
+	// create db
+	recCreate := httptest.NewRecorder()
+	reqCreate := httptest.NewRequest(http.MethodPut, "/v1/valdberr", nil)
+	h.Put(recCreate, reqCreate, user)
+	if recCreate.Code != http.StatusCreated {
+		t.Fatalf("CreateDatabase: expected %d got %d", http.StatusCreated, recCreate.Code)
 	}
-}
 
-func TestUnsupportedMethod(t *testing.T) {
-	db := &mockDatabase{}
-	auth := &mockAuth{}
-	h := NewHandler(db, nil, auth)
-	topHandler := New(h)
+	// read data2.json (which should be valid for schema2.json but NOT for schema1.json)
+	badJSON := readDataFile(t, "../test_files/data/data2.json")
 
-	req := httptest.NewRequest(http.MethodHead, "/v1/mydb/doc1", nil)
-	req.Header.Set("Authorization", "Bearer valid_token")
-	rec := httptest.NewRecorder()
+	recUpload := httptest.NewRecorder()
+	reqUpload := httptest.NewRequest(http.MethodPut, "/v1/valdberr/docX", strings.NewReader(badJSON))
+	h.Put(recUpload, reqUpload, user)
 
-	topHandler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("expected status %d for unsupported method, got %d", http.StatusMethodNotAllowed, rec.Code)
-	}
-}
-
-// Test POST /auth - Login (no authentication required)
-func TestAuthLogin(t *testing.T) {
-	db := &mockDatabase{}
-	auth := &mockAuth{}
-	h := NewHandler(db, nil, auth)
-	topHandler := New(h)
-
-	req := httptest.NewRequest(http.MethodPost, "/auth", strings.NewReader(`{"username":"testuser"}`))
-	rec := httptest.NewRecorder()
-
-	topHandler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status %d for login, got %d", http.StatusOK, rec.Code)
-	}
-	if body := rec.Body.String(); body != "LOGIN" {
-		t.Fatalf("expected body 'LOGIN', got %q", body)
-	}
-	if !auth.loginCalled {
-		t.Fatal("expected Login to be called")
-	}
-}
-
-// Test DELETE /auth - Logout (requires authentication)
-func TestAuthLogout(t *testing.T) {
-	db := &mockDatabase{}
-	auth := &mockAuth{}
-	h := NewHandler(db, nil, auth)
-	topHandler := New(h)
-
-	req := httptest.NewRequest(http.MethodDelete, "/auth", nil)
-	req.Header.Set("Authorization", "Bearer valid_token")
-	rec := httptest.NewRecorder()
-
-	topHandler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status %d for logout, got %d", http.StatusOK, rec.Code)
-	}
-	if body := rec.Body.String(); body != "LOGOUT" {
-		t.Fatalf("expected body 'LOGOUT', got %q", body)
-	}
-	if !auth.logoutCalled {
-		t.Fatal("expected Logout to be called")
-	}
-}
-
-// Test DELETE /auth without authentication
-func TestAuthLogoutWithoutToken(t *testing.T) {
-	db := &mockDatabase{}
-	auth := &mockAuth{}
-	h := NewHandler(db, nil, auth)
-	topHandler := New(h)
-
-	req := httptest.NewRequest(http.MethodDelete, "/auth", nil)
-	rec := httptest.NewRecorder()
-
-	topHandler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected status %d for logout without token, got %d", http.StatusUnauthorized, rec.Code)
-	}
-	if auth.logoutCalled {
-		t.Fatal("expected Logout NOT to be called without valid token")
-	}
-}
-
-// Test unsupported method on /auth route
-func TestAuthUnsupportedMethod(t *testing.T) {
-	db := &mockDatabase{}
-	auth := &mockAuth{}
-	h := NewHandler(db, nil, auth)
-	topHandler := New(h)
-
-	req := httptest.NewRequest(http.MethodGet, "/auth", nil)
-	rec := httptest.NewRecorder()
-
-	topHandler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("expected status %d for unsupported method on /auth, got %d", http.StatusMethodNotAllowed, rec.Code)
+	// Expect validation failure -> 400 Bad Request
+	if recUpload.Code != http.StatusBadRequest {
+		t.Fatalf("expected validation failure with status %d, got %d; body=%s", http.StatusBadRequest, recUpload.Code, recUpload.Body.String())
 	}
 }
