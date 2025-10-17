@@ -71,24 +71,24 @@ func (rd *rootDocument) deleteDatabaseCollection(name string) (deleted bool) {
 	return deleted
 }
 
-// Meta stores metadata for a Document, such as creation and modification details.
+// meta stores metadata for a Document, such as creation and modification details.
 // It is automatically maintained by the Document whenever its contents are updated.
-type Meta struct {
+type meta struct {
 	createdBy      string // Username of the creator
 	createdAt      int64  // Creation timestamp
 	lastModifiedBy string // Username or ID of the last modifier
 	lastModifiedAt int64  // Last modification timestamp
 }
 
-// MarshalJSON converts the Meta struct into JSON with exported field names.
-// This is necessary because Meta's fields are unexported and cannot be directly
+// MarshalJSON converts the meta struct into JSON with exported field names.
+// This is necessary because meta's fields are unexported and cannot be directly
 // marshalled by the encoding/json package.
 //
 // Called by MarshalJSON run on a document object as a helper function.
 //
 // Returns a list of bytes representing the JSON encoded metadata, or a non-nil
 // error if marshalling fails.
-func (m Meta) MarshalJSON() ([]byte, error) {
+func (m meta) MarshalJSON() ([]byte, error) {
 	// Create a struct that has public fields solely for the sake of marshalling
 	type exportMeta struct {
 		CreatedBy      string `json:"createdBy"`
@@ -112,7 +112,7 @@ type Document struct {
 
 	path string // The path of a document begins with the "/" after the database
 	doc  []byte // Raw JSON bytes
-	meta Meta   // Metadata for the document
+	meta meta   // Metadata for the document
 }
 
 // newDocument creates a new Document with the specified path, JSON data,
@@ -127,7 +127,7 @@ func newDocument(path string, doc []byte, creator string, factory indexFactory) 
 		path: path,
 		doc:  doc,
 		// Default metadata
-		meta: Meta{
+		meta: meta{
 			createdBy:      creator,
 			createdAt:      time.Now().UnixMilli(),
 			lastModifiedBy: creator,
