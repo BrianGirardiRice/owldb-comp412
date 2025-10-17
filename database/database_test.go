@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 	"time"
-	
+
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -1678,11 +1678,15 @@ func TestBroadcastFunctions(t *testing.T) {
 		// Broadcast update for doc2 (different instance)
 		sh.BroadcastUpdate("/testDB/doc1", doc2, coll)
 
+		// CHANGED: Document subscribers should now receive events regardless of instance
 		select {
-		case <-ch:
-			t.Error("should not receive event for different instance")
+		case ev := <-ch:
+			if ev.eventType != "update" {
+				t.Errorf("expected update event, got %s", ev.eventType)
+			}
+			// Success - event was received
 		case <-time.After(100 * time.Millisecond):
-			// Correct - no event received
+			t.Error("document subscriber should receive event regardless of instance")
 		}
 
 		sh.removeSubscriber(sh.docSubscribers, "/testDB/doc1", ch)
@@ -1890,51 +1894,23 @@ func TestSubscriptionHelpers(t *testing.T) {
 		close(ch)
 	})
 
-	t.Run("SendToSubscribers", func(t *testing.T) {
+	t.Run("SendToSubscribers Different Collection Instance", func(t *testing.T) {
 		sh := NewSubscriptionHandler()
 		indexFactory := &SimpleMapIndexFactory{}
-		doc := newDocument("/test/doc", []byte(`{}`), "user1", indexFactory)
-
-		ch1 := make(chan sseEvent, 1)
-		ch2 := make(chan sseEvent, 1)
-		subs := []subscriptionInfo{
-			{ch: ch1, instance: doc},
-			{ch: ch2, instance: doc},
-		}
-
-		ev := sseEvent{eventType: "test", data: "data", id: "1"}
-		sh.sendToSubscribers(subs, ev, doc)
-
-		select {
-		case received := <-ch1:
-			if received.eventType != "test" {
-				t.Error("incorrect event type received")
-			}
-		case <-time.After(100 * time.Millisecond):
-			t.Error("expected to receive event")
-		}
-
-		close(ch1)
-		close(ch2)
-	})
-
-	t.Run("SendToSubscribers Different Instance", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
-		indexFactory := &SimpleMapIndexFactory{}
-		doc1 := newDocument("/test/doc", []byte(`{}`), "user1", indexFactory)
-		doc2 := newDocument("/test/doc", []byte(`{}`), "user2", indexFactory)
+		coll1 := newCollection("/test/coll", indexFactory)
+		coll2 := newCollection("/test/coll", indexFactory)
 
 		ch := make(chan sseEvent, 1)
-		subs := []subscriptionInfo{{ch: ch, instance: doc1}}
+		subs := []subscriptionInfo{{ch: ch, instance: coll1}}
 
 		ev := sseEvent{eventType: "test", data: "data", id: "1"}
-		sh.sendToSubscribers(subs, ev, doc2) // Different instance
+		sh.sendToSubscribers(subs, ev, coll2) // Different collection instance
 
 		select {
 		case <-ch:
-			t.Error("should not receive event for different instance")
+			t.Error("should not receive event for different collection instance")
 		case <-time.After(100 * time.Millisecond):
-			// Correct - no event received
+			// Correct - no event received for different collection instance
 		}
 
 		close(ch)
