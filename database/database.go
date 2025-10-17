@@ -81,7 +81,7 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 	if !ok {
 		slog.Error("Database does not exist", "requested_path", strings.Join(parts[:2], "/"))
 		w.WriteHeader(http.StatusNotFound)
-		w.Write([]byte("Database not found: " + databaseName))
+		w.Write([]byte("\"Database not found: " + databaseName + "\""))
 		return
 	}
 
@@ -89,7 +89,7 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 	if err != nil {
 		slog.Error("traversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
 		w.WriteHeader(http.StatusNotFound)
-		w.Write([]byte("Error traversing path: " + err.Error()))
+		w.Write([]byte("\"Error traversing path: " + err.Error() + "\""))
 		return
 	}
 
@@ -172,7 +172,7 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 		if err != nil {
 			slog.Error("Get: error marshaling documents", "error", err)
 			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte("Error marshalling document: " + err.Error()))
+			w.Write([]byte("\"Error marshalling document: " + err.Error() + "\""))
 			return
 		}
 		slog.Info("GetDocument: success")
@@ -230,7 +230,7 @@ func (rd *rootDocument) Post(w http.ResponseWriter, r *http.Request, username st
 	if err != nil {
 		slog.Error("traversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
 		w.WriteHeader(http.StatusNotFound)
-		w.Write([]byte("Error traversing path: " + err.Error()))
+		w.Write([]byte("\"Error traversing path: " + err.Error() + "\""))
 		return
 	}
 	parentCollection, isCollection := parent.(*Collection)
@@ -360,7 +360,7 @@ func (rd *rootDocument) putPath(w http.ResponseWriter, r *http.Request, username
 	if err != nil {
 		slog.Error("traversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
 		w.WriteHeader(http.StatusNotFound)
-		w.Write([]byte("Error traversing path: " + err.Error()))
+		w.Write([]byte("\"Error traversing path: " + err.Error() + "\""))
 		return
 	}
 	rd.uploadHandler(w, r, parent, fileName, databaseName, trimmed_path, username, schema)
@@ -504,7 +504,7 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 	if !ok {
 		slog.Error("Database does not exist", "requested_path", strings.Join(parts[:2], "/"))
 		w.WriteHeader(http.StatusNotFound)
-		w.Write([]byte("Database not found: " + databaseName))
+		w.Write([]byte("\"Database not found: " + databaseName + "\""))
 		return
 	}
 
@@ -513,7 +513,7 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 	if err != nil {
 		slog.Error("traversePath failed", "requested_path", strings.Join(parts, "/"), "error", err)
 		w.WriteHeader(http.StatusNotFound)
-		w.Write([]byte("Error traversing path: " + err.Error()))
+		w.Write([]byte("\"Error traversing path: " + err.Error() + "\""))
 		return
 	}
 
@@ -804,7 +804,7 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 		parentPath := strings.Join(parentPathParts, "/")
 		slog.Error("traversePath failed", "requested_path", parentPath, "error", err)
 		w.WriteHeader(http.StatusNotFound)
-		w.Write([]byte("Error traversing path: " + err.Error()))
+		w.Write([]byte("\"Error traversing path: " + err.Error() + "\""))
 		return
 	}
 
@@ -820,7 +820,7 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 		if !exists {
 			slog.Warn("DeleteDocument: document not found", "document", childName)
 			w.WriteHeader(http.StatusNotFound)
-			w.Write([]byte("Document not found: " + childName))
+			w.Write([]byte("\"Document not found: " + childName + "\""))
 			return
 		}
 
@@ -853,13 +853,13 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 		if err != nil {
 			slog.Error("DeleteDocument: internal error", "error", err, "document", childName)
 			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte("Internal error: " + err.Error()))
+			w.Write([]byte("\"Internal error: " + err.Error() + "\""))
 			return
 		}
 		if !deleted {
 			slog.Warn("DeleteDocument: document not found after check", "document", childName)
 			w.WriteHeader(http.StatusNotFound)
-			w.Write([]byte("Document not found: " + childName))
+			w.Write([]byte("\"Document not found: " + childName + "\""))
 			return
 		}
 
@@ -870,7 +870,7 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 		if !exists {
 			slog.Warn("deleteCollection: collection not found", "collection", childName)
 			w.WriteHeader(http.StatusNotFound)
-			w.Write([]byte("Collection not found: " + childName))
+			w.Write([]byte("\"Collection not found: " + childName + "\""))
 			return
 		}
 
@@ -898,13 +898,13 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 		if err != nil {
 			slog.Error("deleteCollection: internal error", "error", err, "collection", childName)
 			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte("Internal error: " + err.Error()))
+			w.Write([]byte("\"Internal error: " + err.Error() + "\""))
 			return
 		}
 		if !deleted {
 			slog.Warn("deleteCollection: collection not found after check", "collection", childName)
 			w.WriteHeader(http.StatusNotFound)
-			w.Write([]byte("Collection not found: " + childName))
+			w.Write([]byte("\"Collection not found: " + childName + "\""))
 			return
 		}
 
