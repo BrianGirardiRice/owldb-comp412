@@ -233,7 +233,7 @@ func TestDocument(t *testing.T) {
 		if !bytes.Contains(jsonBytes, []byte(`"path":"/doc1"`)) {
 			t.Error("marshalled JSON missing path")
 		}
-		if !bytes.Contains(jsonBytes, []byte(`"doc":{"updated":"data"}`)) {
+		if !bytes.Contains(jsonBytes, []byte(`"doc":{"initial":"data"}`)) {
 			t.Error("marshalled JSON missing doc content")
 		}
 		if !bytes.Contains(jsonBytes, []byte(`"meta":{"createdBy":"creator"`)) {
