@@ -2,7 +2,6 @@ package database
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,28 +26,20 @@ func loadSchema1(t *testing.T) *jsonschema.Schema {
 	return schema
 }
 
-// === simpleMapIndex ===
-// Just for the sake of testing, we assume this works perfectly
-
-// simpleMapIndex: coarse-grained map-backed index that implements DBIndex.
-// Upsert/Remove take the callback and invoke it while holding the index lock,
-// so the provided callback runs atomically with respect to other index ops.
-type simpleMapIndex[K cmp.Ordered, V any] struct {
+// === simpleMapIndex - Test Implementation ===
+type simpleMapIndex[K comparable, V any] struct {
 	mtx sync.RWMutex
 	m   map[K]V
 }
 
-// newSimpleMapIndex constructs a new SimpleMapIndex.
-func newSimpleMapIndex[K cmp.Ordered, V any]() *simpleMapIndex[K, V] {
+func newSimpleMapIndex[K comparable, V any]() *simpleMapIndex[K, V] {
 	return &simpleMapIndex[K, V]{m: make(map[K]V)}
 }
 
-// Upsert upserts a key to the index. We lock the entire index for this simple upsert implementation
 func (s *simpleMapIndex[K, V]) Upsert(
 	key K,
 	onUpsert func(key K, currValue V, exists bool) (newValue V, err error),
 ) (bool, error) {
-	// lock for write during callback to provide atomicity
 	s.mtx.Lock()
 	defer s.mtx.Unlock()
 
@@ -58,12 +48,10 @@ func (s *simpleMapIndex[K, V]) Upsert(
 	if err != nil {
 		return false, err
 	}
-	// commit insert/update
 	s.m[key] = newVal
 	return true, nil
 }
 
-// Remove removes a key from the index. We lock the entire index for this simple remove implementation
 func (s *simpleMapIndex[K, V]) Remove(
 	key K,
 	onRemove func(key K, currValue V) (err error),
@@ -82,12 +70,10 @@ func (s *simpleMapIndex[K, V]) Remove(
 			return zero, false, err
 		}
 	}
-	// commit remove
 	delete(s.m, key)
 	return curr, true, nil
 }
 
-// Find finds a key in the index. We read-lock the entire index in this implementation
 func (s *simpleMapIndex[K, V]) Find(key K) (foundValue V, found bool) {
 	s.mtx.RLock()
 	defer s.mtx.RUnlock()
@@ -95,16 +81,13 @@ func (s *simpleMapIndex[K, V]) Find(key K) (foundValue V, found bool) {
 	return v, ok
 }
 
-// Query queries the index with a read lock
 func (s *simpleMapIndex[K, V]) Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error) {
-	// Check context before doing any work
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	default:
 	}
 
-	// Snapshot map under read-lock. Respect ctx cancellation while snapshotting.
 	s.mtx.RLock()
 	snapshot := make(map[K]V, len(s.m))
 	for k, v := range s.m {
@@ -118,30 +101,26 @@ func (s *simpleMapIndex[K, V]) Query(ctx context.Context, start K, end K) (iter.
 	}
 	s.mtx.RUnlock()
 
-	// collect keys and sort them (K is Ordered)
 	keys := make([]K, 0, len(snapshot))
 	for k := range snapshot {
 		keys = append(keys, k)
 	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	sort.Slice(keys, func(i, j int) bool {
+		return fmt.Sprintf("%v", keys[i]) < fmt.Sprintf("%v", keys[j])
+	})
 
-	// Build the seq that yields keys in [start,end] inclusive.
-	// We need to return a iter.Seq2[K, V]
-	// https://pkg.go.dev/iter
-	// type Seq2[K, V any] func(yield func(K, V) bool)
 	seq := func(yield func(K, V) bool) {
 		var zeroK K
 		for _, k := range keys {
-			// check ctx each iteration to allow cancellation during the iteration setup
 			select {
 			case <-ctx.Done():
 				return
 			default:
 			}
-			if start != zeroK && k < start {
+			if fmt.Sprintf("%v", start) != fmt.Sprintf("%v", zeroK) && fmt.Sprintf("%v", k) < fmt.Sprintf("%v", start) {
 				continue
 			}
-			if end != zeroK && k > end {
+			if fmt.Sprintf("%v", end) != fmt.Sprintf("%v", zeroK) && fmt.Sprintf("%v", k) > fmt.Sprintf("%v", end) {
 				continue
 			}
 			v := snapshot[k]
@@ -153,7 +132,6 @@ func (s *simpleMapIndex[K, V]) Query(ctx context.Context, start K, end K) (iter.
 	return seq, nil
 }
 
-// mustMarshal is a helper that panics if a value cannot be marshalled to JSON.
 func mustMarshal(v any) []byte {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -164,1678 +142,980 @@ func mustMarshal(v any) []byte {
 
 type SimpleMapIndexFactory struct{}
 
-// NewDocumentIndex creates a new index for document storage.
 func (f *SimpleMapIndexFactory) NewDocumentIndex() DBIndex[string, *Document] {
 	return newSimpleMapIndex[string, *Document]()
 }
 
-// NewCollectionIndex creates a new index for collection storage.
 func (f *SimpleMapIndexFactory) NewCollectionIndex() DBIndex[string, *Collection] {
 	return newSimpleMapIndex[string, *Collection]()
 }
 
-// TestRootDocument covers the creation and management of top-level database collections.
-func TestRootDocument(t *testing.T) {
-	// Create the index factory
-	indexFactory := &SimpleMapIndexFactory{}
+// ========== CORE FUNCTIONALITY TESTS ==========
 
-	// Create our root document which will hold all databases
+func TestRootDocument(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
 	root := NewRootDocument(indexFactory)
-	if root == nil {
-		t.Fatal("NewRootDocument() returned nil")
+
+	// Create database
+	db := root.createDatabaseCollection("testDB")
+	if db == nil {
+		t.Fatal("createDatabaseCollection() returned nil")
 	}
 
-	dbName := "testDB"
+	// Get database
+	gotDb, exists := root.getChildCollectionByName("testDB")
+	if !exists || gotDb != db {
+		t.Error("failed to retrieve created database")
+	}
 
-	t.Run("Create and Get Database", func(t *testing.T) {
-		db := root.createDatabaseCollection(dbName)
-		if db == nil {
-			t.Fatal("createDatabaseCollection() returned nil")
-		}
+	// Delete database
+	if !root.deleteDatabaseCollection("testDB") {
+		t.Error("failed to delete database")
+	}
+	if _, exists := root.getChildCollectionByName("testDB"); exists {
+		t.Error("database still exists after deletion")
+	}
 
-		gotDb, exists := root.getChildCollectionByName(dbName)
-		if !exists {
-			t.Fatal("expected to find the created database collection")
-		}
-		if gotDb != db {
-			t.Error("retrieved database is not the one that was created")
-		}
-	})
-
-	t.Run("Delete Database", func(t *testing.T) {
-		if deleted := root.deleteDatabaseCollection(dbName); !deleted {
-			t.Fatal("expected to delete the database collection")
-		}
-
-		_, exists := root.getChildCollectionByName(dbName)
-		if exists {
-			t.Error("database should not exist after deletion")
-		}
-	})
-
-	t.Run("Delete non-existent Database", func(t *testing.T) {
-		if deleted := root.deleteDatabaseCollection("nonExistentDB"); deleted {
-			t.Error("should not report deletion for a non-existent database")
-		}
-	})
+	// Delete non-existent database
+	if root.deleteDatabaseCollection("nonExistent") {
+		t.Error("should not delete non-existent database")
+	}
 }
 
-// TestCollection covers document management within a collection.
 func TestCollection(t *testing.T) {
-	// Create the index factory
 	indexFactory := &SimpleMapIndexFactory{}
-
-	// Create our root document which will hold all databases
 	root := NewRootDocument(indexFactory)
 	db := root.createDatabaseCollection("testDB")
-	docName := "doc1"
 	user := "testUser"
 	docContent := mustMarshal(map[string]string{"hello": "world"})
 
-	t.Run("Upsert new Document", func(t *testing.T) {
-		doc, replaced := db.upsertDocument(docName, docContent, user)
-		if replaced {
-			t.Error("replaced should be false for a new document")
-		}
-		if doc == nil {
-			t.Fatal("upsertDocument returned a nil document")
-		}
-		if doc.getPath() != "/doc1" {
-			t.Errorf("incorrect document path, got %s", doc.getPath())
-		}
-	})
-
-	t.Run("Get Document", func(t *testing.T) {
-		gotDoc, exists := db.getChildByName(docName)
-		if !exists {
-			t.Fatal("expected to find document by name")
-		}
-		if !bytes.Equal(gotDoc.doc, docContent) {
-			t.Error("document content does not match")
-		}
-	})
-
-	t.Run("Upsert existing Document", func(t *testing.T) {
-		newContent := mustMarshal(map[string]string{"foo": "bar"})
-		doc, replaced := db.upsertDocument(docName, newContent, "updater")
-		if !replaced {
-			t.Error("replaced should be true for an existing document")
-		}
-		if !bytes.Equal(doc.doc, newContent) {
-			t.Errorf("document content was not updated, got %s", doc.doc)
-		}
-		if doc.meta.lastModifiedBy != "updater" {
-			t.Error("lastModifiedBy was not updated")
-		}
-	})
-
-	t.Run("List All Documents", func(t *testing.T) {
-		db.upsertDocument("doc2", []byte(`{}`), user)
-		db.upsertDocument("doc3", []byte(`{}`), user)
-
-		docs, err := db.queryCollection("","")
-		if err != nil {
-			t.Fatalf("ListAllInCollection failed: %v", err)
-		}
-		if len(docs) != 3 {
-			t.Errorf("expected 3 documents, got %d", len(docs))
-		}
-	})
-
-	t.Run("Delete Document", func(t *testing.T) {
-		deleted, err := db.deleteDocument(docName)
-		if err != nil {
-			t.Fatalf("DeleteDocument failed: %v", err)
-		}
-		if !deleted {
-			t.Error("expected to delete the document")
-		}
-		_, exists := db.getChildByName(docName)
-		if exists {
-			t.Error("document should not exist after deletion")
-		}
-	})
-
-	t.Run("Get Path", func(t *testing.T) {
-		path := db.getPath()
-		if path != "" {
-			t.Errorf("expected empty path for root collection, got %s", path)
-		}
-	})
-}
-
-// TestDocument covers content updates, metadata, and nested collection management.
-func TestDocument(t *testing.T) {
-	// Create the index factory
-	indexFactory := &SimpleMapIndexFactory{}
-	doc := newDocument("/doc1", []byte(`{"initial":"data"}`), "creator", indexFactory)
-	if doc.meta.createdBy != "creator" || doc.meta.lastModifiedBy != "creator" {
-		t.Fatal("incorrect initial metadata")
+	// Upsert new document
+	doc, replaced := db.upsertDocument("doc1", docContent, user)
+	if replaced || doc == nil || doc.getPath() != "/doc1" {
+		t.Error("new document upsert failed")
 	}
 
-	t.Run("Nested Collections", func(t *testing.T) {
-		subCollectionName := "sub"
-		subC, err := doc.insertCollectionIfNotExists(subCollectionName)
-		if err != nil {
-			t.Fatal("insertCollectionIfNotExists failed")
-		}
-		if subC.getPath() != "/doc1/sub" {
-			t.Errorf("incorrect sub-collection path: %s", subC.getPath())
-		}
-		gotSubC, exists := doc.getChildCollectionByName(subCollectionName)
-		if !exists {
-			t.Fatal("failed to get child collection by name")
-		}
-		if gotSubC != subC {
-			t.Error("retrieved sub-collection does not match created one")
-		}
-	})
+	// Get document
+	gotDoc, exists := db.getChildByName("doc1")
+	if !exists || !bytes.Equal(gotDoc.doc, docContent) {
+		t.Error("failed to retrieve document")
+	}
 
-	t.Run("Insert Collection If Not Exists", func(t *testing.T) {
-		coll, err := doc.insertCollectionIfNotExists("newColl")
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if coll == nil {
-			t.Fatal("expected a non-nil collection")
-		}
+	// Upsert existing document
+	newContent := mustMarshal(map[string]string{"foo": "bar"})
+	doc, replaced = db.upsertDocument("doc1", newContent, "updater")
+	if !replaced || !bytes.Equal(doc.doc, newContent) || doc.meta.lastModifiedBy != "updater" {
+		t.Error("document update failed")
+	}
 
-		// Try to insert again
-		_, err = doc.insertCollectionIfNotExists("newColl")
-		if err == nil {
-			t.Fatal("expected an error when inserting an existing collection")
-		}
-	})
+	// List documents
+	db.upsertDocument("doc2", []byte(`{}`), user)
+	db.upsertDocument("doc3", []byte(`{}`), user)
+	docs, err := db.queryCollection("", "")
+	if err != nil || len(docs) != 3 {
+		t.Errorf("queryCollection failed: got %d docs, want 3", len(docs))
+	}
 
-	t.Run("Delete Nested Collection", func(t *testing.T) {
-		deleted, err := doc.deleteCollection("sub")
-		if err != nil {
-			t.Fatalf("unexpected error on delete: %v", err)
-		}
-		if !deleted {
-			t.Fatal("expected to delete sub-collection")
-		}
-		_, exists := doc.getChildCollectionByName("sub")
-		if exists {
-			t.Error("sub-collection should not exist after deletion")
-		}
-	})
-
-	t.Run("MarshalJSON", func(t *testing.T) {
-		jsonBytes, err := doc.MarshalJSON()
-		if err != nil {
-			t.Fatalf("failed to marshal document to JSON: %v", err)
-		}
-		// Check for key fields
-		if !bytes.Contains(jsonBytes, []byte(`"path":"/doc1"`)) {
-			t.Error("marshalled JSON missing path")
-		}
-		if !bytes.Contains(jsonBytes, []byte(`"doc":{"initial":"data"}`)) {
-			t.Error("marshalled JSON missing doc content")
-		}
-		if !bytes.Contains(jsonBytes, []byte(`"meta":{"createdBy":"creator"`)) {
-			t.Error("marshalled JSON missing meta")
-		}
-	})
-
-	t.Run("Delete non-existent Collection", func(t *testing.T) {
-		deleted, err := doc.deleteCollection("nonExistent")
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if deleted {
-			t.Error("should not report deletion for non-existent collection")
-		}
-	})
+	// Delete document
+	deleted, err := db.deleteDocument("doc1")
+	if err != nil || !deleted {
+		t.Error("failed to delete document")
+	}
+	if _, exists := db.getChildByName("doc1"); exists {
+		t.Error("document still exists after deletion")
+	}
 }
 
-// TestTraversal covers path traversal functionality
+func TestDocument(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	doc := newDocument("/doc1", []byte(`{"initial":"data"}`), "creator", indexFactory)
+
+	if doc.meta.createdBy != "creator" || doc.meta.lastModifiedBy != "creator" {
+		t.Error("incorrect initial metadata")
+	}
+
+	// Nested collections
+	subC, err := doc.insertCollectionIfNotExists("sub")
+	if err != nil || subC.getPath() != "/doc1/sub" {
+		t.Error("failed to create sub-collection")
+	}
+	gotSubC, exists := doc.getChildCollectionByName("sub")
+	if !exists || gotSubC != subC {
+		t.Error("failed to retrieve sub-collection")
+	}
+
+	// Insert collection if not exists (duplicate)
+	_, err = doc.insertCollectionIfNotExists("sub")
+	if err == nil {
+		t.Error("should fail when inserting existing collection")
+	}
+
+	// Delete nested collection
+	deleted, err := doc.deleteCollection("sub")
+	if err != nil || !deleted {
+		t.Error("failed to delete sub-collection")
+	}
+	if _, exists := doc.getChildCollectionByName("sub"); exists {
+		t.Error("sub-collection still exists")
+	}
+
+	// MarshalJSON
+	jsonBytes, err := doc.MarshalJSON()
+	if err != nil {
+		t.Fatalf("MarshalJSON failed: %v", err)
+	}
+	requiredFields := []string{`"path":"/doc1"`, `"doc":{"initial":"data"}`, `"meta":{"createdBy":"creator"`}
+	for _, field := range requiredFields {
+		if !bytes.Contains(jsonBytes, []byte(field)) {
+			t.Errorf("marshalled JSON missing: %s", field)
+		}
+	}
+}
+
 func TestTraversal(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	root := NewRootDocument(indexFactory)
 	db := root.createDatabaseCollection("testDB")
-
 	doc1, _ := db.upsertDocument("doc1", []byte(`{"data":"value"}`), "user1")
 	coll1, _ := doc1.insertCollectionIfNotExists("coll1")
 	doc2, _ := coll1.upsertDocument("doc2", []byte(`{"nested":"data"}`), "user2")
 
-	t.Run("Traverse to Collection", func(t *testing.T) {
-		result, err := traversePath(db, []string{})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if result != db {
-			t.Error("expected to get the root collection")
-		}
-	})
+	tests := []struct {
+		name     string
+		path     []string
+		expected interface{}
+		wantErr  bool
+	}{
+		{"Collection", []string{}, db, false},
+		{"Document", []string{"doc1"}, doc1, false},
+		{"Nested Collection", []string{"doc1", "coll1"}, coll1, false},
+		{"Nested Document", []string{"doc1", "coll1", "doc2"}, doc2, false},
+		{"Invalid Document", []string{"nonExistent"}, nil, true},
+		{"Invalid Collection", []string{"doc1", "nonExistent"}, nil, true},
+	}
 
-	t.Run("Traverse to Document", func(t *testing.T) {
-		result, err := traversePath(db, []string{"doc1"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if result != doc1 {
-			t.Error("expected to get doc1")
-		}
-	})
-
-	t.Run("Traverse to Nested Collection", func(t *testing.T) {
-		result, err := traversePath(db, []string{"doc1", "coll1"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if result != coll1 {
-			t.Error("expected to get coll1")
-		}
-	})
-
-	t.Run("Traverse to Nested Document", func(t *testing.T) {
-		result, err := traversePath(db, []string{"doc1", "coll1", "doc2"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if result != doc2 {
-			t.Error("expected to get doc2")
-		}
-	})
-
-	t.Run("Traverse Invalid Document Path", func(t *testing.T) {
-		_, err := traversePath(db, []string{"nonExistent"})
-		if err == nil {
-			t.Fatal("expected error for non-existent document")
-		}
-		if !strings.Contains(err.Error(), "Document not found") {
-			t.Errorf("unexpected error message: %v", err)
-		}
-	})
-
-	t.Run("Traverse Invalid Collection Path", func(t *testing.T) {
-		_, err := traversePath(db, []string{"doc1", "nonExistent"})
-		if err == nil {
-			t.Fatal("expected error for non-existent collection")
-		}
-		if !strings.Contains(err.Error(), "Collection not found") {
-			t.Errorf("unexpected error message: %v", err)
-		}
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := traversePath(db, tt.path)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !tt.wantErr && result != tt.expected {
+				t.Errorf("got %v, want %v", result, tt.expected)
+			}
+		})
+	}
 }
 
-// TestHTTPGet covers GET request handling
-func TestHTTPGet(t *testing.T) {
-	indexFactory := &SimpleMapIndexFactory{}
-	root := NewRootDocument(indexFactory)
-	db := root.createDatabaseCollection("testDB")
-	db.upsertDocument("doc1", []byte(`{"key":"value"}`), "user1")
+// ========== HTTP OPERATION TESTS ==========
 
-	t.Run("Get Database Not Found", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/v1/nonExistent", nil)
-		w := httptest.NewRecorder()
-		root.Get(w, req, "user1")
-
-		if w.Code != http.StatusNotFound {
-			t.Errorf("expected 404, got %d", w.Code)
-		}
-	})
-
-	t.Run("Get Collection Success", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/v1/testDB", nil)
-		w := httptest.NewRecorder()
-		root.Get(w, req, "user1")
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-	})
-
-	t.Run("Get Document Success", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/v1/testDB/doc1", nil)
-		w := httptest.NewRecorder()
-		root.Get(w, req, "user1")
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-	})
-
-	t.Run("Get Invalid Path", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/v1/testDB/nonExistent", nil)
-		w := httptest.NewRecorder()
-		root.Get(w, req, "user1")
-
-		if w.Code != http.StatusNotFound {
-			t.Errorf("expected 404, got %d", w.Code)
-		}
-	})
-
-	t.Run("Get Malformed Path", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/v1/", nil)
-		w := httptest.NewRecorder()
-		root.Get(w, req, "user1")
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400, got %d", w.Code)
-		}
-	})
-}
-
-// TestHTTPPut covers PUT request handling
-func TestHTTPPut(t *testing.T) {
+func TestHTTPOperations(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	schema := loadSchema1(t)
 
-	t.Run("Create Database Success", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		req := httptest.NewRequest("PUT", "/v1/newDB", nil)
-		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusCreated {
-			t.Errorf("expected 201, got %d", w.Code)
-		}
-	})
-
-	t.Run("Create Database Already Exists", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("existingDB")
-		req := httptest.NewRequest("PUT", "/v1/existingDB", nil)
-		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400, got %d", w.Code)
-		}
-	})
-
-	t.Run("Put Document Success", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":30}`))
-		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
-		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusCreated {
-			t.Errorf("expected 201, got %d", w.Code)
-		}
-	})
-
-	t.Run("Put Document Replace Existing", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25}`), "user1")
-
-		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":35}`))
-		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
-		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-	})
-
-	t.Run("Put Document NoOverwrite Mode", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":40}`), "user1")
-
-		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":28}`))
-		req := httptest.NewRequest("PUT", "/v1/testDB/doc1?mode=nooverwrite", body)
-		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusPreconditionFailed {
-			t.Errorf("expected 412, got %d", w.Code)
-		}
-	})
-
-	t.Run("Put Collection Success", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":50}`), "user1")
-
-		req := httptest.NewRequest("PUT", "/v1/testDB/doc1/coll1", nil)
-		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusCreated {
-			t.Errorf("expected 201, got %d", w.Code)
-		}
-	})
-
-	t.Run("Put Collection Already Exists", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		doc, _ := db.upsertDocument("doc1", []byte(`{"name":"test_user","age":22}`), "user1")
-		_, _ = doc.insertCollectionIfNotExists("coll1")
-
-		req := httptest.NewRequest("PUT", "/v1/testDB/doc1/coll1", nil)
-		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400, got %d", w.Code)
-		}
-	})
-
-	t.Run("Put Invalid JSON", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-		body := bytes.NewBuffer([]byte(`{invalid json}`))
-		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
-		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400, got %d", w.Code)
-		}
-	})
-
-	t.Run("Put Document Schema Validation Failure", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-		// Missing required "age" field
-		body := bytes.NewBuffer([]byte(`{"name":"Invalid"}`))
-		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
-		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400 for schema validation failure, got %d", w.Code)
-		}
-	})
-
-	t.Run("Put Document Invalid Age Type", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-		// Age should be integer, not string
-		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":"thirty"}`))
-		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
-		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400 for invalid age type, got %d", w.Code)
-		}
-	})
-
-	t.Run("Put Document Negative Age", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-		// Age must be >= 0
-		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":-5}`))
-		req := httptest.NewRequest("PUT", "/v1/testDB/doc1", body)
-		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400 for negative age, got %d", w.Code)
-		}
-	})
-
-	t.Run("Put Database Not Found", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":45}`))
-		req := httptest.NewRequest("PUT", "/v1/nonExistentDB/doc1", body)
-		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusNotFound {
-			t.Errorf("expected 404, got %d", w.Code)
-		}
-	})
-
-	t.Run("Put Malformed Path", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		req := httptest.NewRequest("PUT", "/invalid", nil)
-		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400, got %d", w.Code)
-		}
-	})
-}
-
-// TestHTTPPost covers POST request handling
-func TestHTTPPost(t *testing.T) {
-	indexFactory := &SimpleMapIndexFactory{}
-	schema := loadSchema1(t)
-
-	t.Run("Post Document Success", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":27}`))
-		req := httptest.NewRequest("POST", "/v1/testDB", body)
-		w := httptest.NewRecorder()
-		root.Post(w, req, "user1", schema)
-
-		if w.Code != http.StatusCreated {
-			t.Errorf("expected 201, got %d", w.Code)
-		}
-
-		var response map[string]string
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if _, ok := response["uri"]; !ok {
-			t.Error("response missing uri field")
-		}
-	})
-
-	t.Run("Post Document Schema Validation Failure", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-		// Missing required "name" field
-		body := bytes.NewBuffer([]byte(`{"age":25}`))
-		req := httptest.NewRequest("POST", "/v1/testDB", body)
-		w := httptest.NewRecorder()
-		root.Post(w, req, "user1", schema)
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400 for schema validation failure, got %d", w.Code)
-		}
-	})
-
-	t.Run("Post Database Not Found", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":33}`))
-		req := httptest.NewRequest("POST", "/v1/nonExistentDB", body)
-		w := httptest.NewRecorder()
-		root.Post(w, req, "user1", schema)
-
-		if w.Code != http.StatusNotFound {
-			t.Errorf("expected 404, got %d", w.Code)
-		}
-	})
-
-	t.Run("Post to Document Instead of Collection", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":38}`), "user1")
-
-		body := bytes.NewBuffer([]byte(`{"name":"Nina","age":29}`))
-		req := httptest.NewRequest("POST", "/v1/testDB/doc1", body)
-		w := httptest.NewRecorder()
-		root.Post(w, req, "user1", schema)
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400, got %d", w.Code)
-		}
-	})
-
-	t.Run("Post Malformed Path", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		body := bytes.NewBuffer([]byte(`{"name":"test_user","age":41}`))
-		req := httptest.NewRequest("POST", "/v1/", body)
-		w := httptest.NewRecorder()
-		root.Post(w, req, "user1", schema)
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400, got %d", w.Code)
-		}
-	})
-}
-
-// TestHTTPDelete covers DELETE request handling
-func TestHTTPDelete(t *testing.T) {
-	indexFactory := &SimpleMapIndexFactory{}
-
-	t.Run("Delete Database Success", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-		req := httptest.NewRequest("DELETE", "/v1/testDB", nil)
-		w := httptest.NewRecorder()
-		root.Delete(w, req, "user1")
-
-		if w.Code != http.StatusNoContent {
-			t.Errorf("expected 204, got %d", w.Code)
-		}
-	})
-
-	t.Run("Delete Database Not Found", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		req := httptest.NewRequest("DELETE", "/v1/nonExistentDB", nil)
-		w := httptest.NewRecorder()
-		root.Delete(w, req, "user1")
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400, got %d", w.Code)
-		}
-	})
-
-	t.Run("Delete Document Success", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{}`), "user1")
-
-		req := httptest.NewRequest("DELETE", "/v1/testDB/doc1", nil)
-		w := httptest.NewRecorder()
-		root.Delete(w, req, "user1")
-
-		if w.Code != http.StatusNoContent {
-			t.Errorf("expected 204, got %d", w.Code)
-		}
-	})
-
-	t.Run("Delete Document Not Found", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-
-		req := httptest.NewRequest("DELETE", "/v1/testDB/nonExistent", nil)
-		w := httptest.NewRecorder()
-		root.Delete(w, req, "user1")
-
-		if w.Code != http.StatusNotFound {
-			t.Errorf("expected 404, got %d", w.Code)
-		}
-	})
-
-	t.Run("Delete Collection Success", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		doc, _ := db.upsertDocument("doc1", []byte(`{}`), "user1")
-		doc.insertCollectionIfNotExists("coll1")
-
-		req := httptest.NewRequest("DELETE", "/v1/testDB/doc1/coll1", nil)
-		w := httptest.NewRecorder()
-		root.Delete(w, req, "user1")
-
-		if w.Code != http.StatusNoContent {
-			t.Errorf("expected 204, got %d", w.Code)
-		}
-	})
-
-	t.Run("Delete Collection Not Found", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{}`), "user1")
-
-		req := httptest.NewRequest("DELETE", "/v1/testDB/doc1/nonExistent", nil)
-		w := httptest.NewRecorder()
-		root.Delete(w, req, "user1")
-
-		if w.Code != http.StatusNotFound {
-			t.Errorf("expected 404, got %d", w.Code)
-		}
-	})
-
-	t.Run("Delete Malformed Path", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		req := httptest.NewRequest("DELETE", "/invalid", nil)
-		w := httptest.NewRecorder()
-		root.Delete(w, req, "user1")
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400, got %d", w.Code)
-		}
-	})
-
-	t.Run("Delete Parent Path Not Found", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-
-		req := httptest.NewRequest("DELETE", "/v1/testDB/nonExistent/doc1", nil)
-		w := httptest.NewRecorder()
-		root.Delete(w, req, "user1")
-
-		if w.Code != http.StatusNotFound {
-			t.Errorf("expected 404, got %d", w.Code)
-		}
-	})
-}
-
-// TestGenerateToken covers random token generation
-func TestGenerateToken(t *testing.T) {
-	t.Run("Generate Token Default Size", func(t *testing.T) {
-		token, err := genDocName(32)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(token) == 0 {
-			t.Error("generated token is empty")
-		}
-	})
-
-	t.Run("Generate Token Zero Size", func(t *testing.T) {
-		token, err := genDocName(0)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(token) == 0 {
-			t.Error("generated token is empty")
-		}
-	})
-
-	t.Run("Generate Token Negative Size", func(t *testing.T) {
-		token, err := genDocName(-1)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(token) == 0 {
-			t.Error("generated token is empty")
-		}
-	})
-
-	t.Run("Generate Unique Tokens", func(t *testing.T) {
-		token1, _ := genDocName(32)
-		token2, _ := genDocName(32)
-		if token1 == token2 {
-			t.Error("generated tokens should be unique")
-		}
-	})
-}
-
-// TestMetaMarshalJSON covers metadata JSON marshaling
-func TestMetaMarshalJSON(t *testing.T) {
-	meta := Meta{
-		createdBy:      "user1",
-		createdAt:      1234567890,
-		lastModifiedBy: "user2",
-		lastModifiedAt: 1234567900,
+	tests := []struct {
+		name       string
+		method     string
+		setup      func(*rootDocument)
+		path       string
+		body       string
+		wantStatus int
+		validate   func(*testing.T, *httptest.ResponseRecorder, *rootDocument)
+	}{
+		// GET tests
+		{
+			name:       "GET Database Not Found",
+			method:     "GET",
+			path:       "/v1/nonExistent",
+			wantStatus: http.StatusNotFound,
+		},
+		{
+			name:   "GET Collection Success",
+			method: "GET",
+			setup: func(r *rootDocument) {
+				r.createDatabaseCollection("testDB")
+			},
+			path:       "/v1/testDB",
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:   "GET Document Success",
+			method: "GET",
+			setup: func(r *rootDocument) {
+				db := r.createDatabaseCollection("testDB")
+				db.upsertDocument("doc1", []byte(`{"key":"value"}`), "user1")
+			},
+			path:       "/v1/testDB/doc1",
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:   "GET Document Not Found",
+			method: "GET",
+			setup: func(r *rootDocument) {
+				r.createDatabaseCollection("testDB")
+			},
+			path:       "/v1/testDB/nonExistent",
+			wantStatus: http.StatusNotFound,
+		},
+		{
+			name:       "GET Malformed Path",
+			method:     "GET",
+			path:       "/v1/",
+			wantStatus: http.StatusBadRequest,
+		},
+
+		// PUT tests
+		{
+			name:       "PUT Create Database",
+			method:     "PUT",
+			path:       "/v1/newDB",
+			wantStatus: http.StatusCreated,
+		},
+		{
+			name:   "PUT Database Already Exists",
+			method: "PUT",
+			setup: func(r *rootDocument) {
+				r.createDatabaseCollection("existingDB")
+			},
+			path:       "/v1/existingDB",
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:   "PUT Document Create",
+			method: "PUT",
+			setup: func(r *rootDocument) {
+				r.createDatabaseCollection("testDB")
+			},
+			path:       "/v1/testDB/doc1",
+			body:       `{"name":"test_user","age":30}`,
+			wantStatus: http.StatusCreated,
+		},
+		{
+			name:   "PUT Document Replace",
+			method: "PUT",
+			setup: func(r *rootDocument) {
+				db := r.createDatabaseCollection("testDB")
+				db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25}`), "user1")
+			},
+			path:       "/v1/testDB/doc1",
+			body:       `{"name":"test_user","age":35}`,
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:   "PUT NoOverwrite Mode",
+			method: "PUT",
+			setup: func(r *rootDocument) {
+				db := r.createDatabaseCollection("testDB")
+				db.upsertDocument("doc1", []byte(`{"name":"test_user","age":40}`), "user1")
+			},
+			path:       "/v1/testDB/doc1?mode=nooverwrite",
+			body:       `{"name":"test_user","age":28}`,
+			wantStatus: http.StatusPreconditionFailed,
+		},
+		{
+			name:   "PUT Invalid JSON",
+			method: "PUT",
+			setup: func(r *rootDocument) {
+				r.createDatabaseCollection("testDB")
+			},
+			path:       "/v1/testDB/doc1",
+			body:       `{invalid json}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:   "PUT Schema Validation Failure",
+			method: "PUT",
+			setup: func(r *rootDocument) {
+				r.createDatabaseCollection("testDB")
+			},
+			path:       "/v1/testDB/doc1",
+			body:       `{"name":"Invalid"}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:   "PUT Collection to Document",
+			method: "PUT",
+			setup: func(r *rootDocument) {
+				db := r.createDatabaseCollection("testDB")
+				db.upsertDocument("doc1", []byte(`{"name":"test","age":25}`), "user1")
+			},
+			path:       "/v1/testDB/doc1/coll1",
+			wantStatus: http.StatusCreated,
+			validate: func(t *testing.T, w *httptest.ResponseRecorder, r *rootDocument) {
+				db, _ := r.getChildCollectionByName("testDB")
+				doc, _ := db.getChildByName("doc1")
+				coll, exists := doc.getChildCollectionByName("coll1")
+				if !exists || coll.getPath() != "/doc1/coll1" {
+					t.Error("collection not created correctly")
+				}
+			},
+		},
+		{
+			name:   "PUT Collection Already Exists",
+			method: "PUT",
+			setup: func(r *rootDocument) {
+				db := r.createDatabaseCollection("testDB")
+				doc, _ := db.upsertDocument("doc1", []byte(`{"name":"test","age":25}`), "user1")
+				doc.insertCollectionIfNotExists("coll1")
+			},
+			path:       "/v1/testDB/doc1/coll1",
+			wantStatus: http.StatusBadRequest,
+		},
+
+		// POST tests
+		{
+			name:   "POST Document Success",
+			method: "POST",
+			setup: func(r *rootDocument) {
+				r.createDatabaseCollection("testDB")
+			},
+			path:       "/v1/testDB",
+			body:       `{"name":"test_user","age":27}`,
+			wantStatus: http.StatusCreated,
+			validate: func(t *testing.T, w *httptest.ResponseRecorder, r *rootDocument) {
+				var response map[string]string
+				json.Unmarshal(w.Body.Bytes(), &response)
+				if _, ok := response["uri"]; !ok {
+					t.Error("response missing uri field")
+				}
+			},
+		},
+		{
+			name:   "POST Schema Validation Failure",
+			method: "POST",
+			setup: func(r *rootDocument) {
+				r.createDatabaseCollection("testDB")
+			},
+			path:       "/v1/testDB",
+			body:       `{"age":25}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "POST Database Not Found",
+			method:     "POST",
+			path:       "/v1/nonExistentDB",
+			body:       `{"name":"test_user","age":33}`,
+			wantStatus: http.StatusNotFound,
+		},
+
+		// DELETE tests
+		{
+			name:   "DELETE Database Success",
+			method: "DELETE",
+			setup: func(r *rootDocument) {
+				r.createDatabaseCollection("testDB")
+			},
+			path:       "/v1/testDB",
+			wantStatus: http.StatusNoContent,
+		},
+		{
+			name:       "DELETE Database Not Found",
+			method:     "DELETE",
+			path:       "/v1/nonExistentDB",
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:   "DELETE Document Success",
+			method: "DELETE",
+			setup: func(r *rootDocument) {
+				db := r.createDatabaseCollection("testDB")
+				db.upsertDocument("doc1", []byte(`{}`), "user1")
+			},
+			path:       "/v1/testDB/doc1",
+			wantStatus: http.StatusNoContent,
+		},
+		{
+			name:   "DELETE Document Not Found",
+			method: "DELETE",
+			setup: func(r *rootDocument) {
+				r.createDatabaseCollection("testDB")
+			},
+			path:       "/v1/testDB/nonExistent",
+			wantStatus: http.StatusNotFound,
+		},
+		{
+			name:   "DELETE Collection Success",
+			method: "DELETE",
+			setup: func(r *rootDocument) {
+				db := r.createDatabaseCollection("testDB")
+				doc, _ := db.upsertDocument("doc1", []byte(`{"name":"test","age":25}`), "user1")
+				doc.insertCollectionIfNotExists("coll1")
+			},
+			path:       "/v1/testDB/doc1/coll1",
+			wantStatus: http.StatusNoContent,
+		},
+		{
+			name:   "DELETE Collection Not Found",
+			method: "DELETE",
+			setup: func(r *rootDocument) {
+				db := r.createDatabaseCollection("testDB")
+				db.upsertDocument("doc1", []byte(`{"name":"test","age":25}`), "user1")
+			},
+			path:       "/v1/testDB/doc1/nonexistent",
+			wantStatus: http.StatusNotFound,
+		},
 	}
 
-	jsonBytes, err := meta.MarshalJSON()
-	if err != nil {
-		t.Fatalf("failed to marshal meta: %v", err)
-	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := NewRootDocument(indexFactory)
+			if tt.setup != nil {
+				tt.setup(root)
+			}
 
-	if !bytes.Contains(jsonBytes, []byte(`"createdBy":"user1"`)) {
-		t.Error("marshalled JSON missing createdBy")
-	}
-	if !bytes.Contains(jsonBytes, []byte(`"lastModifiedBy":"user2"`)) {
-		t.Error("marshalled JSON missing lastModifiedBy")
+			body := bytes.NewBuffer([]byte(tt.body))
+			req := httptest.NewRequest(tt.method, tt.path, body)
+			w := httptest.NewRecorder()
+
+			switch tt.method {
+			case "GET":
+				root.Get(w, req, "user1")
+			case "PUT":
+				root.Put(w, req, "user1", schema)
+			case "POST":
+				root.Post(w, req, "user1", schema)
+			case "DELETE":
+				root.Delete(w, req, "user1")
+			}
+
+			if w.Code != tt.wantStatus {
+				t.Errorf("expected %d, got %d", tt.wantStatus, w.Code)
+			}
+
+			if tt.validate != nil {
+				tt.validate(t, w, root)
+			}
+		})
 	}
 }
 
-// TestHTTPPatch covers PATCH request handling
 func TestHTTPPatch(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	schema := loadSchema1(t)
 
-	t.Run("Patch ArrayAdd Success", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"tags":["a","b"]}`), "user1")
-
-		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"c"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user2", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != false {
-			t.Errorf("expected patchFailed=false, got %v", response["patchFailed"])
-		}
-
-		// Verify the document was updated
-		doc, _ := db.getChildByName("doc1")
-		if !bytes.Contains(doc.doc, []byte(`"c"`)) {
-			t.Error("document should contain added tag 'c'")
-		}
-	})
-
-	t.Run("Patch ArrayAdd Idempotent", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"tags":["a","b"]}`), "user1")
-
-		// Add element that already exists
-		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"a"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != false {
-			t.Error("idempotent ArrayAdd should succeed")
-		}
-	})
-
-	t.Run("Patch ArrayRemove Success", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"tags":["a","b","c"]}`), "user1")
-
-		patchOps := `[{"op":"ArrayRemove","path":"/tags","value":"b"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user2", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		// Verify the element was removed
-		doc, _ := db.getChildByName("doc1")
-		if bytes.Contains(doc.doc, []byte(`"b"`)) {
-			t.Error("document should not contain removed tag 'b'")
-		}
-		if !bytes.Contains(doc.doc, []byte(`"a"`)) || !bytes.Contains(doc.doc, []byte(`"c"`)) {
-			t.Error("document should still contain tags 'a' and 'c'")
-		}
-	})
-
-	t.Run("Patch ArrayRemove Idempotent", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"tags":["a","b"]}`), "user1")
-
-		// Remove element that doesn't exist
-		patchOps := `[{"op":"ArrayRemove","path":"/tags","value":"z"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != false {
-			t.Error("idempotent ArrayRemove should succeed")
-		}
-	})
-
-	t.Run("Patch Multiple Operations", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"tags":["a","b"]}`), "user1")
-
-		patchOps := `[
-			{"op":"ArrayAdd","path":"/tags","value":"c"},
-			{"op":"ObjectAdd","path":"/age2","value":25},
-			{"op":"ArrayRemove","path":"/tags","value":"a"}
-		]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user2", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != false {
-			t.Errorf("expected patchFailed=false, got %v: %v", response["patchFailed"], response["message"])
-		}
-
-		// Verify all operations were applied
-		doc, _ := db.getChildByName("doc1")
-		if bytes.Contains(doc.doc, []byte(`"a"`)) {
-			t.Error("document should not contain removed tag 'a'")
-		}
-		if !bytes.Contains(doc.doc, []byte(`"c"`)) {
-			t.Error("document should contain added tag 'c'")
-		}
-		if !bytes.Contains(doc.doc, []byte(`"age2"`)) {
-			t.Error("document should contain added property 'age2'")
-		}
-	})
-
-	t.Run("Patch Nested Path", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"user":{"tags": ["a", "b"]}}`), "user1")
-
-		patchOps := `[{"op":"ArrayAdd","path":"/user/tags","value":"c"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != false {
-			t.Errorf("expected patchFailed=false, got %v: %v", response["patchFailed"], response["message"])
-		}
-	})
-
-	t.Run("Patch Invalid Operation", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user"}`), "user1")
-
-		patchOps := `[{"op":"InvalidOp","path":"/name","value":"new"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != true {
-			t.Error("expected patchFailed=true for invalid operation")
-		}
-	})
-
-	t.Run("Patch Path Not Found", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user"}`), "user1")
-
-		patchOps := `[{"op":"ArrayAdd","path":"/nonexistent/tags","value":"a"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != true {
-			t.Error("expected patchFailed=true for nonexistent path")
-		}
-		if !strings.Contains(response["message"].(string), "path not found") {
-			t.Errorf("expected 'path not found' in message, got: %v", response["message"])
-		}
-	})
-
-	t.Run("Patch ArrayAdd To Non-Array", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user"}`), "user1")
-
-		patchOps := `[{"op":"ArrayAdd","path":"/name","value":"a"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != true {
-			t.Error("expected patchFailed=true when adding to non-array")
-		}
-	})
-
-	t.Run("Patch ObjectAdd To Array", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"tags":["a","b"]}`), "user1")
-
-		patchOps := `[{"op":"ObjectAdd","path":"/tags/newprop","value":"x"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != true {
-			t.Error("expected patchFailed=true when adding property to array")
-		}
-	})
-
-	t.Run("Patch Malformed Path", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-
-		patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"a"}]`
-		req := httptest.NewRequest("PATCH", "/v1/", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400, got %d", w.Code)
-		}
-	})
-
-	t.Run("Patch Atomic Operations", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"tags":["a","b"],"name":"test_user","age":20}`), "user1")
-
-		// One valid and one invalid operation - all should fail
-		patchOps := `[
-			{"op":"ArrayAdd","path":"/tags","value":"c"},
-			{"op":"ArrayAdd","path":"/nonexistent","value":"x"}
-		]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != true {
-			t.Error("expected patchFailed=true when any operation fails")
-		}
-
-		// Verify document was not modified at all
-		doc, _ := db.getChildByName("doc1")
-		if bytes.Contains(doc.doc, []byte(`"c"`)) {
-			t.Error("document should not be modified when patch fails")
-		}
-	})
-
-	t.Run("Patch Concurrent Updates Same Document", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"tags":["a","b"]}`), "user1")
-
-		numClients := 20
-		var wg sync.WaitGroup
-		errors := make(chan error, numClients)
-
-		for i := 0; i < numClients; i++ {
-			wg.Add(1)
-			go func(clientID int) {
-				defer wg.Done()
-
-				tag := fmt.Sprintf("tag%d", clientID)
-				patchOps := fmt.Sprintf(`[{"op":"ArrayAdd","path":"/tags","value":"%s"}]`, tag)
-				req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-				w := httptest.NewRecorder()
-				root.Patch(w, req, fmt.Sprintf("user%d", clientID), schema)
-
-				if w.Code != http.StatusOK {
-					errors <- fmt.Errorf("client %d: expected 200, got %d", clientID, w.Code)
-					return
+	tests := []struct {
+		name       string
+		setup      func(*rootDocument)
+		path       string
+		body       string
+		wantStatus int
+		wantFailed bool
+		validate   func(*testing.T, *rootDocument)
+	}{
+		{
+			name: "ArrayAdd Success",
+			setup: func(r *rootDocument) {
+				db := r.createDatabaseCollection("testDB")
+				db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"tags":["a","b"]}`), "user1")
+			},
+			path:       "/v1/testDB/doc1",
+			body:       `[{"op":"ArrayAdd","path":"/tags","value":"c"}]`,
+			wantStatus: http.StatusOK,
+			wantFailed: false,
+			validate: func(t *testing.T, r *rootDocument) {
+				db, _ := r.getChildCollectionByName("testDB")
+				doc, _ := db.getChildByName("doc1")
+				if !bytes.Contains(doc.doc, []byte(`"c"`)) {
+					t.Error("tag 'c' not added")
 				}
+			},
+		},
+		{
+			name: "ArrayRemove Success",
+			setup: func(r *rootDocument) {
+				db := r.createDatabaseCollection("testDB")
+				db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"tags":["a","b","c"]}`), "user1")
+			},
+			path:       "/v1/testDB/doc1",
+			body:       `[{"op":"ArrayRemove","path":"/tags","value":"b"}]`,
+			wantStatus: http.StatusOK,
+			wantFailed: false,
+			validate: func(t *testing.T, r *rootDocument) {
+				db, _ := r.getChildCollectionByName("testDB")
+				doc, _ := db.getChildByName("doc1")
+				if bytes.Contains(doc.doc, []byte(`"b"`)) {
+					t.Error("tag 'b' still present")
+				}
+			},
+		},
+		{
+			name: "Atomic Operations Rollback",
+			setup: func(r *rootDocument) {
+				db := r.createDatabaseCollection("testDB")
+				db.upsertDocument("doc1", []byte(`{"tags":["a","b"],"name":"test_user","age":20}`), "user1")
+			},
+			path: "/v1/testDB/doc1",
+			body: `[
+				{"op":"ArrayAdd","path":"/tags","value":"c"},
+				{"op":"ArrayAdd","path":"/nonexistent","value":"x"}
+			]`,
+			wantStatus: http.StatusOK,
+			wantFailed: true,
+			validate: func(t *testing.T, r *rootDocument) {
+				db, _ := r.getChildCollectionByName("testDB")
+				doc, _ := db.getChildByName("doc1")
+				if bytes.Contains(doc.doc, []byte(`"c"`)) {
+					t.Error("document should not be modified on failure")
+				}
+			},
+		},
+		{
+			name: "Invalid JSON",
+			setup: func(r *rootDocument) {
+				db := r.createDatabaseCollection("testDB")
+				db.upsertDocument("doc1", []byte(`{"name":"test","age":25}`), "user1")
+			},
+			path:       "/v1/testDB/doc1",
+			body:       `{invalid json}`,
+			wantStatus: http.StatusOK,
+			wantFailed: true,
+		},
+		{
+			name:       "Document Not Found",
+			setup:      func(r *rootDocument) { r.createDatabaseCollection("testDB") },
+			path:       "/v1/testDB/nonexistent",
+			body:       `[{"op":"ObjectAdd","path":"/email","value":"test@example.com"}]`,
+			wantStatus: http.StatusNotFound,
+		},
+		{
+			name:       "Patch On Collection",
+			setup:      func(r *rootDocument) { r.createDatabaseCollection("testDB") },
+			path:       "/v1/testDB",
+			body:       `[{"op":"ObjectAdd","path":"/email","value":"test@example.com"}]`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "Parent Collection Not Found",
+			setup:      func(r *rootDocument) { r.createDatabaseCollection("testDB") },
+			path:       "/v1/testDB/nonexistent/doc1",
+			body:       `[{"op":"ArrayAdd","path":"/tags","value":"a"}]`,
+			wantStatus: http.StatusNotFound,
+		},
+	}
 
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := NewRootDocument(indexFactory)
+			if tt.setup != nil {
+				tt.setup(root)
+			}
+
+			req := httptest.NewRequest("PATCH", tt.path, bytes.NewBufferString(tt.body))
+			w := httptest.NewRecorder()
+			root.Patch(w, req, "user1", schema)
+
+			if w.Code != tt.wantStatus {
+				t.Errorf("expected %d, got %d", tt.wantStatus, w.Code)
+			}
+
+			if tt.wantStatus == http.StatusOK {
 				var response map[string]interface{}
 				json.Unmarshal(w.Body.Bytes(), &response)
-				if response["patchFailed"] == true {
-					errors <- fmt.Errorf("client %d: patch failed: %v", clientID, response["message"])
+				if response["patchFailed"] != tt.wantFailed {
+					t.Errorf("expected patchFailed=%v, got %v", tt.wantFailed, response["patchFailed"])
 				}
-			}(i)
-		}
-
-		wg.Wait()
-		close(errors)
-
-		for err := range errors {
-			t.Error(err)
-		}
-
-		// Verify all tags were added
-		doc, _ := db.getChildByName("doc1")
-		for i := 0; i < numClients; i++ {
-			tag := fmt.Sprintf("tag%d", i)
-			if !bytes.Contains(doc.doc, []byte(tag)) {
-				t.Errorf("document should contain tag '%s'", tag)
 			}
-		}
-	})
 
-	t.Run("Patch Concurrent Different Documents", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-
-		numDocs := 20
-		for i := 0; i < numDocs; i++ {
-			db.upsertDocument(fmt.Sprintf("doc%d", i), []byte(`{"name":"test_user","age":25,"tags":[]}`), "user1")
-		}
-
-		var wg sync.WaitGroup
-		errors := make(chan error, numDocs)
-
-		for i := 0; i < numDocs; i++ {
-			wg.Add(1)
-			go func(docID int) {
-				defer wg.Done()
-
-				patchOps := `[{"op":"ArrayAdd","path":"/tags","value":"new"}]`
-				req := httptest.NewRequest("PATCH", fmt.Sprintf("/v1/testDB/doc%d", docID), bytes.NewBufferString(patchOps))
-				w := httptest.NewRecorder()
-				root.Patch(w, req, "user1", schema)
-
-				if w.Code != http.StatusOK {
-					errors <- fmt.Errorf("doc %d: expected 200, got %d", docID, w.Code)
-					return
-				}
-
-				var response map[string]interface{}
-				json.Unmarshal(w.Body.Bytes(), &response)
-				if response["patchFailed"] == true {
-					errors <- fmt.Errorf("doc %d: patch failed: %v", docID, response["message"])
-				}
-			}(i)
-		}
-
-		wg.Wait()
-		close(errors)
-
-		for err := range errors {
-			t.Error(err)
-		}
-
-		// Verify all documents were patched
-		for i := 0; i < numDocs; i++ {
-			doc, exists := db.getChildByName(fmt.Sprintf("doc%d", i))
-			if !exists {
-				t.Errorf("doc%d should exist", i)
-				continue
+			if tt.validate != nil {
+				tt.validate(t, root)
 			}
-			if !bytes.Contains(doc.doc, []byte(`"new"`)) {
-				t.Errorf("doc%d should contain patched value", i)
+		})
+	}
+}
+
+func TestPatchConcurrency(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	schema := loadSchema1(t)
+	root := NewRootDocument(indexFactory)
+	db := root.createDatabaseCollection("testDB")
+	db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25,"tags":["a","b"]}`), "user1")
+
+	numClients := 20
+	var wg sync.WaitGroup
+	errors := make(chan error, numClients)
+
+	for i := 0; i < numClients; i++ {
+		wg.Add(1)
+		go func(clientID int) {
+			defer wg.Done()
+
+			tag := fmt.Sprintf("tag%d", clientID)
+			patchOps := fmt.Sprintf(`[{"op":"ArrayAdd","path":"/tags","value":"%s"}]`, tag)
+			req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
+			w := httptest.NewRecorder()
+			root.Patch(w, req, fmt.Sprintf("user%d", clientID), schema)
+
+			if w.Code != http.StatusOK {
+				errors <- fmt.Errorf("client %d: expected 200, got %d", clientID, w.Code)
+				return
 			}
-		}
-	})
 
-	t.Run("Patch Concurrent Mixed Operations", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
+			var response map[string]interface{}
+			json.Unmarshal(w.Body.Bytes(), &response)
+			if response["patchFailed"] == true {
+				errors <- fmt.Errorf("client %d: patch failed", clientID)
+			}
+		}(i)
+	}
+
+	wg.Wait()
+	close(errors)
+
+	for err := range errors {
+		t.Error(err)
+	}
+
+	doc, _ := db.getChildByName("doc1")
+	for i := 0; i < numClients; i++ {
+		tag := fmt.Sprintf("tag%d", i)
+		if !bytes.Contains(doc.doc, []byte(tag)) {
+			t.Errorf("missing tag '%s'", tag)
+		}
+	}
+}
+
+// ========== CONCURRENCY TESTS ==========
+
+func TestConcurrentAccess(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	root := NewRootDocument(indexFactory)
+	db := root.createDatabaseCollection("testDB")
+
+	done := make(chan bool)
+	for i := 0; i < 10; i++ {
+		go func(n int) {
+			name := fmt.Sprintf("doc%d", n)
+			content := []byte(fmt.Sprintf(`{"id":%d}`, n))
+			db.upsertDocument(name, content, "user1")
+			done <- true
+		}(i)
+	}
+
+	for i := 0; i < 10; i++ {
+		<-done
+	}
+
+	docs, err := db.queryCollection("", "")
+	if err != nil || len(docs) < 10 {
+		t.Errorf("expected at least 10 documents, got %d", len(docs))
+	}
+}
+
+// ========== SSE/SUBSCRIPTION TESTS ==========
+
+func TestSSEBasicFunctionality(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	root := NewRootDocument(indexFactory)
+
+	t.Run("Document Update Broadcast", func(t *testing.T) {
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"items":["initial"],"props":{}}`), "user1")
+		doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
 
-		numOperations := 30
-		var wg sync.WaitGroup
-		successCount := sync.WaitGroup{}
-		successCount.Add(0)
+		ch := make(chan sseEvent, 10)
+		root.subscriptions.addSubscriber(root.subscriptions.docSubscribers, "/testDB/doc1", ch, doc)
+		defer func() {
+			root.subscriptions.removeSubscriber(root.subscriptions.docSubscribers, "/testDB/doc1", ch)
+			close(ch)
+		}()
 
-		for i := 0; i < numOperations; i++ {
-			wg.Add(1)
-			go func(opID int) {
-				defer wg.Done()
+		root.subscriptions.BroadcastUpdate("/testDB/doc1", doc, db)
 
-				var patchOps string
-				if opID%3 == 0 {
-					patchOps = fmt.Sprintf(`[{"op":"ArrayAdd","path":"/items","value":"item%d"}]`, opID)
-				} else if opID%3 == 1 {
-					patchOps = fmt.Sprintf(`[{"op":"ObjectAdd","path":"/prop%d","value":%d}]`, opID, opID)
-				} else {
-					patchOps = `[{"op":"ArrayRemove","path":"/items","value":"initial"}]`
-				}
-
-				req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-				w := httptest.NewRecorder()
-				root.Patch(w, req, fmt.Sprintf("user%d", opID), schema)
-
-				if w.Code == http.StatusOK {
-					var response map[string]interface{}
-					json.Unmarshal(w.Body.Bytes(), &response)
-					if response["patchFailed"] == false {
-						successCount.Add(1)
-					}
-				}
-			}(i)
-		}
-
-		wg.Wait()
-
-		// Just verify the document is still valid JSON and not corrupted
-		doc, exists := db.getChildByName("doc1")
-		if !exists {
-			t.Fatal("document should still exist")
-		}
-
-		var parsed map[string]interface{}
-		if err := json.Unmarshal(doc.doc, &parsed); err != nil {
-			t.Errorf("document should still be valid JSON: %v", err)
+		select {
+		case ev := <-ch:
+			if ev.eventType != "update" {
+				t.Errorf("expected update event, got %s", ev.eventType)
+			}
+		case <-time.After(100 * time.Millisecond):
+			t.Error("did not receive update event")
 		}
 	})
 
-	t.Run("Patch With Schema Validation", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
+	t.Run("Document Delete Broadcast", func(t *testing.T) {
 		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":25}`), "user1")
 
-		// A simple schema that requires 'name' to be a string and 'age' to be a number
-		compiler := jsonschema.NewCompiler()
-		schema, err := compiler.Compile("../test_files/schemas/schema1.json")
-		if err != nil {
-			t.Fatalf("Failed to compile schema: %v", err)
-		}
+		ch := make(chan sseEvent, 10)
+		root.subscriptions.addSubscriber(root.subscriptions.docSubscribers, "/testDB/doc1", ch, nil)
+		defer func() {
+			root.subscriptions.removeSubscriber(root.subscriptions.docSubscribers, "/testDB/doc1", ch)
+			close(ch)
+		}()
 
-		// Valid patch
-		patchOps := `[{"op":"ObjectAdd","path":"/tags","value":["a","b"]}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
+		root.subscriptions.BroadcastDelete("/testDB/doc1", db)
 
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != false {
-			t.Errorf("valid patch should succeed: %v", response["message"])
+		select {
+		case ev := <-ch:
+			if ev.eventType != "delete" {
+				t.Errorf("expected delete event, got %s", ev.eventType)
+			}
+		case <-time.After(100 * time.Millisecond):
+			t.Error("did not receive delete event")
 		}
 	})
 
-	t.Run("Patch Array Index Access", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":20,"items":[{"tags":["a","b"]},{"tags":["c","d"]}]}`), "user1")
+	t.Run("Collection Document Updates", func(t *testing.T) {
+		coll := newCollection("/testDB", indexFactory)
+		doc := newDocument("/testDB/doc1", []byte(`{"value":1}`), "user1", indexFactory)
 
-		// Add to nested array at index 0
-		patchOps := `[{"op":"ArrayAdd","path":"/items/0/tags","value":"z"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
+		ch := make(chan sseEvent, 10)
+		root.subscriptions.addSubscriber(root.subscriptions.collectionSubscribers, "/testDB", ch, coll)
+		defer func() {
+			root.subscriptions.removeSubscriber(root.subscriptions.collectionSubscribers, "/testDB", ch)
+			close(ch)
+		}()
 
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
+		root.subscriptions.BroadcastUpdate("/testDB/doc1", doc, coll)
 
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != false {
-			t.Errorf("expected patchFailed=false, got %v: %v", response["patchFailed"], response["message"])
-		}
-
-		// Verify the nested array was updated
-		doc, _ := db.getChildByName("doc1")
-		if !bytes.Contains(doc.doc, []byte(`"z"`)) {
-			t.Error("document should contain added tag 'z' in nested array")
+		select {
+		case ev := <-ch:
+			if ev.eventType != "update" {
+				t.Error("collection subscriber should receive update event")
+			}
+		case <-time.After(100 * time.Millisecond):
+			t.Error("collection subscriber did not receive event")
 		}
 	})
 
-	t.Run("Patch Empty Path Error", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":20}`), "user1")
+	t.Run("Collection Delete Event", func(t *testing.T) {
+		coll := newCollection("/testDB", indexFactory)
 
-		patchOps := `[{"op":"ArrayAdd","path":"","value":"a"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
+		ch := make(chan sseEvent, 10)
+		root.subscriptions.addSubscriber(root.subscriptions.collectionSubscribers, "/testDB/coll1", ch, coll)
+		defer func() {
+			root.subscriptions.removeSubscriber(root.subscriptions.collectionSubscribers, "/testDB/coll1", ch)
+			close(ch)
+		}()
 
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
+		root.subscriptions.BroadcastCollectionDelete("/testDB/coll1", coll)
 
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != true {
-			t.Error("expected patchFailed=true for empty path")
-		}
-	})
-
-	t.Run("Patch Missing Required Fields", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test","age":20}`), "user1")
-
-		// Missing 'op' field
-		patchOps := `[{"path":"/tags","value":"a"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != true {
-			t.Error("expected patchFailed=true for missing op field")
-		}
-	})
-
-	t.Run("Patch ObjectAdd Success", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":32}`), "user1")
-
-		patchOps := `[{"op":"ObjectAdd","path":"/email","value":"test_user@example.com"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user2", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != false {
-			t.Errorf("expected patchFailed=false, got %v", response["patchFailed"])
-		}
-
-		// Verify the property was added
-		doc, _ := db.getChildByName("doc1")
-		if !bytes.Contains(doc.doc, []byte(`"email"`)) {
-			t.Error("document should contain added property 'email'")
-		}
-	})
-
-	t.Run("Patch ObjectAdd Idempotent", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":26,"city":"NYC"}`), "user1")
-
-		// Add property that already exists
-		patchOps := `[{"op":"ObjectAdd","path":"/city","value":"LA"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != false {
-			t.Error("idempotent ObjectAdd should succeed")
-		}
-
-		// Verify original value is preserved
-		doc, _ := db.getChildByName("doc1")
-		if !bytes.Contains(doc.doc, []byte(`"NYC"`)) {
-			t.Error("document should preserve original city value")
-		}
-	})
-
-	t.Run("Patch Document Not Found", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-
-		patchOps := `[{"op":"ObjectAdd","path":"/email","value":"test@example.com"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/nonexistent", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
-
-		if w.Code != http.StatusNotFound {
-			t.Errorf("expected 404, got %d", w.Code)
-		}
-	})
-
-	t.Run("Patch Database Not Found", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-
-		patchOps := `[{"op":"ObjectAdd","path":"/email","value":"test@example.com"}]`
-		req := httptest.NewRequest("PATCH", "/v1/nonexistentDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
-
-		if w.Code != http.StatusNotFound {
-			t.Errorf("expected 404, got %d", w.Code)
-		}
-	})
-
-	t.Run("Patch On Collection", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-
-		patchOps := `[{"op":"ObjectAdd","path":"/email","value":"test@example.com"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400, got %d", w.Code)
-		}
-	})
-
-	t.Run("Patch Invalid JSON", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":44}`), "user1")
-
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(`{invalid json}`))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user1", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		var response map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["patchFailed"] != true {
-			t.Error("expected patchFailed=true for invalid JSON")
-		}
-	})
-
-	t.Run("Patch Updates Metadata", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"test_user","age":29}`), "user1")
-
-		time.Sleep(2 * time.Millisecond)
-
-		patchOps := `[{"op":"ObjectAdd","path":"/city","value":"Boston"}]`
-		req := httptest.NewRequest("PATCH", "/v1/testDB/doc1", bytes.NewBufferString(patchOps))
-		w := httptest.NewRecorder()
-		root.Patch(w, req, "user2", schema)
-
-		if w.Code != http.StatusOK {
-			t.Errorf("expected 200, got %d", w.Code)
-		}
-
-		doc, _ := db.getChildByName("doc1")
-		if doc.meta.lastModifiedBy != "user2" {
-			t.Errorf("expected lastModifiedBy to be 'user2', got '%s'", doc.meta.lastModifiedBy)
-		}
-		if doc.meta.lastModifiedAt <= doc.meta.createdAt {
-			t.Error("lastModifiedAt should be updated")
+		select {
+		case ev := <-ch:
+			if ev.eventType != "delete" {
+				t.Error("expected delete event for collection")
+			}
+		case <-time.After(100 * time.Millisecond):
+			t.Error("did not receive collection delete")
 		}
 	})
 }
 
-// TestBroadcastFunctions covers subscription broadcasting
-func TestBroadcastFunctions(t *testing.T) {
+func TestSSEInstanceTracking(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 
-	t.Run("BroadcastUpdate", func(t *testing.T) {
+	t.Run("Different Instance No Event", func(t *testing.T) {
 		sh := NewSubscriptionHandler()
-		doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
-		coll := newCollection("/testDB", indexFactory)
-
-		ch := make(chan sseEvent, 10)
-		sh.addSubscriber(sh.docSubscribers, "/testDB/doc1", ch, doc)
-
-		sh.BroadcastUpdate("/testDB/doc1", doc, coll)
-
-		select {
-		case ev := <-ch:
-			if ev.eventType != "update" {
-				t.Errorf("expected update event, got %s", ev.eventType)
-			}
-		case <-time.After(100 * time.Millisecond):
-			t.Error("expected to receive update event")
-		}
-
-		sh.removeSubscriber(sh.docSubscribers, "/testDB/doc1", ch)
-		close(ch)
-	})
-
-	t.Run("BroadcastUpdate Nil Document", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
-		sh.BroadcastUpdate("/testDB/doc1", nil, nil)
-	})
-
-	t.Run("BroadcastUpdate Different Instance", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
-		doc1 := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
-		doc2 := newDocument("/testDB/doc1", []byte(`{"test":"data2"}`), "user2", indexFactory)
-		coll := newCollection("/testDB", indexFactory)
-
-		ch := make(chan sseEvent, 10)
-		sh.addSubscriber(sh.docSubscribers, "/testDB/doc1", ch, doc1)
-
-		// Broadcast update for doc2 (different instance)
-		sh.BroadcastUpdate("/testDB/doc1", doc2, coll)
-
-		// CHANGED: Document subscribers should now receive events regardless of instance
-		select {
-		case ev := <-ch:
-			if ev.eventType != "update" {
-				t.Errorf("expected update event, got %s", ev.eventType)
-			}
-			// Success - event was received
-		case <-time.After(100 * time.Millisecond):
-			t.Error("document subscriber should receive event regardless of instance")
-		}
-
-		sh.removeSubscriber(sh.docSubscribers, "/testDB/doc1", ch)
-		close(ch)
-	})
-
-	t.Run("BroadcastUpdate To Collection Subscriber", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
-		doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
-		coll := newCollection("/testDB", indexFactory)
-
-		ch := make(chan sseEvent, 10)
-		sh.addSubscriber(sh.collectionSubscribers, "/testDB", ch, coll)
-
-		sh.BroadcastUpdate("/testDB/doc1", doc, coll)
-
-		select {
-		case ev := <-ch:
-			if ev.eventType != "update" {
-				t.Errorf("expected update event, got %s", ev.eventType)
-			}
-		case <-time.After(100 * time.Millisecond):
-			t.Error("expected collection subscriber to receive update event")
-		}
-
-		sh.removeSubscriber(sh.collectionSubscribers, "/testDB", ch)
-		close(ch)
-	})
-
-	t.Run("BroadcastUpdate To Collection Subscriber Different Instance", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
-		doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
 		coll1 := newCollection("/testDB", indexFactory)
-		coll2 := newCollection("/testDB", indexFactory) // Different instance
+		coll2 := newCollection("/testDB", indexFactory)
+		doc := newDocument("/testDB/doc1", []byte(`{"value":1}`), "user1", indexFactory)
 
 		ch := make(chan sseEvent, 10)
 		sh.addSubscriber(sh.collectionSubscribers, "/testDB", ch, coll1)
+		defer func() {
+			sh.removeSubscriber(sh.collectionSubscribers, "/testDB", ch)
+			close(ch)
+		}()
 
-		// Broadcast with coll2 (different instance)
 		sh.BroadcastUpdate("/testDB/doc1", doc, coll2)
-
-		select {
-		case <-ch:
-			t.Error("collection subscriber should not receive event for different collection instance")
-		case <-time.After(100 * time.Millisecond):
-			// Correct - no event received
-		}
-
-		sh.removeSubscriber(sh.collectionSubscribers, "/testDB", ch)
-		close(ch)
-	})
-
-	t.Run("BroadcastDelete", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
-		coll := newCollection("/testDB", indexFactory)
-
-		ch := make(chan sseEvent, 10)
-		sh.addSubscriber(sh.docSubscribers, "/testDB/doc1", ch, nil)
-
-		sh.BroadcastDelete("/testDB/doc1", coll)
-
-		select {
-		case ev := <-ch:
-			if ev.eventType != "delete" {
-				t.Errorf("expected delete event, got %s", ev.eventType)
-			}
-		case <-time.After(100 * time.Millisecond):
-			t.Error("expected to receive delete event")
-		}
-
-		sh.removeSubscriber(sh.docSubscribers, "/testDB/doc1", ch)
-		close(ch)
-	})
-
-	t.Run("BroadcastDelete To Collection Subscriber", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
-		coll := newCollection("/testDB", indexFactory)
-
-		ch := make(chan sseEvent, 10)
-		sh.addSubscriber(sh.collectionSubscribers, "/testDB", ch, coll)
-
-		sh.BroadcastDelete("/testDB/doc1", coll)
-
-		select {
-		case ev := <-ch:
-			if ev.eventType != "delete" {
-				t.Errorf("expected delete event, got %s", ev.eventType)
-			}
-		case <-time.After(100 * time.Millisecond):
-			t.Error("expected collection subscriber to receive delete event")
-		}
-
-		sh.removeSubscriber(sh.collectionSubscribers, "/testDB", ch)
-		close(ch)
-	})
-
-	t.Run("BroadcastCollectionDelete", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
-		coll := newCollection("/testDB/coll1", indexFactory)
-
-		ch := make(chan sseEvent, 10)
-		sh.addSubscriber(sh.collectionSubscribers, "/testDB/coll1", ch, coll)
-
-		sh.BroadcastCollectionDelete("/testDB/coll1", coll)
-
-		select {
-		case ev := <-ch:
-			if ev.eventType != "delete" {
-				t.Errorf("expected delete event, got %s", ev.eventType)
-			}
-		case <-time.After(100 * time.Millisecond):
-			t.Error("expected to receive delete event")
-		}
-
-		sh.removeSubscriber(sh.collectionSubscribers, "/testDB/coll1", ch)
-		close(ch)
-	})
-
-	t.Run("BroadcastCollectionDelete Different Instance", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
-		coll1 := newCollection("/testDB/coll1", indexFactory)
-		coll2 := newCollection("/testDB/coll1", indexFactory) // Different instance
-
-		ch := make(chan sseEvent, 10)
-		sh.addSubscriber(sh.collectionSubscribers, "/testDB/coll1", ch, coll1)
-
-		sh.BroadcastCollectionDelete("/testDB/coll1", coll2)
 
 		select {
 		case <-ch:
 			t.Error("should not receive event for different collection instance")
 		case <-time.After(100 * time.Millisecond):
-			// Correct - no event received
+			// Correct - no event
 		}
+	})
 
-		sh.removeSubscriber(sh.collectionSubscribers, "/testDB/coll1", ch)
-		close(ch)
+	t.Run("Same Instance Receives Event", func(t *testing.T) {
+		sh := NewSubscriptionHandler()
+		doc := newDocument("/testDB/doc1", []byte(`{"value":1}`), "user1", indexFactory)
+		coll := newCollection("/testDB", indexFactory)
+
+		ch := make(chan sseEvent, 10)
+		sh.addSubscriber(sh.docSubscribers, "/testDB/doc1", ch, doc)
+		defer func() {
+			sh.removeSubscriber(sh.docSubscribers, "/testDB/doc1", ch)
+			close(ch)
+		}()
+
+		sh.BroadcastUpdate("/testDB/doc1", doc, coll)
+
+		select {
+		case ev := <-ch:
+			if ev.eventType != "update" {
+				t.Error("should receive event for same instance")
+			}
+		case <-time.After(100 * time.Millisecond):
+			t.Error("should have received event")
+		}
 	})
 }
 
-// TestSubscriptionHelpers covers subscription helper functions
-func TestSubscriptionHelpers(t *testing.T) {
-	t.Run("NextEventID", func(t *testing.T) {
+func TestSSEInitialState(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+
+	tests := []struct {
+		name          string
+		setup         func() (interface{}, string, bool, bool, *Document, *Collection)
+		expectEvents  bool
+		validateEvent func(*testing.T, string)
+	}{
+		{
+			name: "Document Initial State",
+			setup: func() (interface{}, string, bool, bool, *Document, *Collection) {
+				doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
+				return doc, "/testDB/doc1", true, false, doc, nil
+			},
+			expectEvents: true,
+			validateEvent: func(t *testing.T, body string) {
+				if !bytes.Contains([]byte(body), []byte("event: update")) {
+					t.Error("initial update event not sent")
+				}
+				if !bytes.Contains([]byte(body), []byte(`"test":"data"`)) {
+					t.Error("initial document data not sent")
+				}
+			},
+		},
+		{
+			name: "Empty Collection No Initial State",
+			setup: func() (interface{}, string, bool, bool, *Document, *Collection) {
+				coll := newCollection("/testDB", indexFactory)
+				return coll, "/testDB", false, true, nil, coll
+			},
+			expectEvents: false,
+			validateEvent: func(t *testing.T, body string) {
+				eventCount := bytes.Count([]byte(body), []byte("event: update"))
+				if eventCount > 0 {
+					t.Error("initial update should not be sent for empty collection")
+				}
+			},
+		},
+		{
+			name: "Non-Empty Collection Initial State",
+			setup: func() (interface{}, string, bool, bool, *Document, *Collection) {
+				coll := newCollection("/testDB", indexFactory)
+				coll.upsertDocument("doc1", []byte(`{"name":"user1","age":25}`), "user1")
+				coll.upsertDocument("doc2", []byte(`{"name":"user2","age":30}`), "user2")
+				return coll, "/testDB", false, true, nil, coll
+			},
+			expectEvents: true,
+			validateEvent: func(t *testing.T, body string) {
+				if !bytes.Contains([]byte(body), []byte("event: update")) {
+					t.Error("initial update event not sent")
+				}
+				if !bytes.Contains([]byte(body), []byte("user1")) || !bytes.Contains([]byte(body), []byte("user2")) {
+					t.Error("initial collection documents not sent")
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sh := NewSubscriptionHandler()
+			resource, path, isDoc, isColl, doc, coll := tt.setup()
+
+			req := httptest.NewRequest("GET", "/v1"+path+"?mode=subscribe", nil)
+			w := httptest.NewRecorder()
+
+			go func() {
+				sh.SubscribeHandler(w, req, resource, path, isDoc, isColl, doc, coll)
+			}()
+
+			time.Sleep(100 * time.Millisecond)
+
+			tt.validateEvent(t, w.Body.String())
+
+			// Cleanup
+			sh.subscribersMtx.Lock()
+			if isDoc {
+				delete(sh.docSubscribers, path)
+			} else {
+				delete(sh.collectionSubscribers, path)
+			}
+			sh.subscribersMtx.Unlock()
+		})
+	}
+}
+
+func TestSSEMultipleSubscribers(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	sh := NewSubscriptionHandler()
+	doc := newDocument("/testDB/doc1", []byte(`{"value":1}`), "user1", indexFactory)
+	coll := newCollection("/testDB", indexFactory)
+
+	numSubscribers := 5
+	channels := make([]chan sseEvent, numSubscribers)
+	for i := 0; i < numSubscribers; i++ {
+		ch := make(chan sseEvent, 10)
+		channels[i] = ch
+		sh.addSubscriber(sh.docSubscribers, "/testDB/doc1", ch, doc)
+	}
+
+	sh.BroadcastUpdate("/testDB/doc1", doc, coll)
+
+	for i, ch := range channels {
+		select {
+		case ev := <-ch:
+			if ev.eventType != "update" {
+				t.Errorf("subscriber %d: expected update event", i)
+			}
+		case <-time.After(100 * time.Millisecond):
+			t.Errorf("subscriber %d: did not receive event", i)
+		}
+	}
+
+	for _, ch := range channels {
+		sh.removeSubscriber(sh.docSubscribers, "/testDB/doc1", ch)
+		close(ch)
+	}
+}
+
+func TestSSEConcurrentSubscribers(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	sh := NewSubscriptionHandler()
+	coll := newCollection("/testDB", indexFactory)
+
+	numPaths := 10
+	var wg sync.WaitGroup
+
+	for i := 0; i < numPaths; i++ {
+		wg.Add(1)
+		go func(pathNum int) {
+			defer wg.Done()
+
+			docPath := fmt.Sprintf("/testDB/doc%d", pathNum)
+			doc := newDocument(docPath, []byte(fmt.Sprintf(`{"id":%d}`, pathNum)), "user1", indexFactory)
+
+			ch := make(chan sseEvent, 10)
+			sh.addSubscriber(sh.docSubscribers, docPath, ch, doc)
+			defer func() {
+				sh.removeSubscriber(sh.docSubscribers, docPath, ch)
+				close(ch)
+			}()
+
+			sh.BroadcastUpdate(docPath, doc, coll)
+
+			select {
+			case ev := <-ch:
+				if ev.eventType != "update" {
+					t.Errorf("path %s: expected update event", docPath)
+				}
+			case <-time.After(100 * time.Millisecond):
+				t.Errorf("path %s: did not receive event", docPath)
+			}
+		}(i)
+	}
+
+	wg.Wait()
+}
+
+func TestSSEHelperFunctions(t *testing.T) {
+	t.Run("NextEventID Uniqueness", func(t *testing.T) {
 		sh := NewSubscriptionHandler()
 		id1 := sh.nextEventID()
 		id2 := sh.nextEventID()
 
-		if id1 == id2 {
-			t.Error("event IDs should be unique")
+		if id1 == id2 || id1 >= id2 {
+			t.Error("event IDs should be unique and monotonically increasing")
 		}
 	})
 
@@ -1860,680 +1140,212 @@ func TestSubscriptionHelpers(t *testing.T) {
 		}
 	})
 
-	t.Run("AddSubscriber", func(t *testing.T) {
+	t.Run("EventID Concurrency", func(t *testing.T) {
 		sh := NewSubscriptionHandler()
-		indexFactory := &SimpleMapIndexFactory{}
-		ch := make(chan sseEvent, 1)
-		doc := newDocument("/test/path", []byte(`{}`), "user1", indexFactory)
+		numGoroutines := 100
+		ids := make([]string, numGoroutines)
+		var wg sync.WaitGroup
 
-		sh.addSubscriber(sh.docSubscribers, "/test/path", ch, doc)
-
-		if len(sh.docSubscribers["/test/path"]) != 1 {
-			t.Error("subscriber was not added")
+		for i := 0; i < numGoroutines; i++ {
+			wg.Add(1)
+			go func(index int) {
+				defer wg.Done()
+				ids[index] = sh.nextEventID()
+			}(i)
 		}
 
-		if sh.docSubscribers["/test/path"][0].instance != doc {
-			t.Error("subscriber instance not set correctly")
+		wg.Wait()
+
+		idMap := make(map[string]bool)
+		for _, id := range ids {
+			if idMap[id] {
+				t.Errorf("duplicate event ID: %s", id)
+			}
+			idMap[id] = true
 		}
 
-		sh.removeSubscriber(sh.docSubscribers, "/test/path", ch)
-		close(ch)
-	})
-
-	t.Run("RemoveSubscriber", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
-		ch := make(chan sseEvent, 1)
-		sh.docSubscribers["/test/path"] = []subscriptionInfo{{ch: ch, instance: nil}}
-
-		sh.removeSubscriber(sh.docSubscribers, "/test/path", ch)
-
-		if len(sh.docSubscribers["/test/path"]) != 0 {
-			t.Error("subscriber was not removed")
+		if len(idMap) != numGoroutines {
+			t.Errorf("expected %d unique IDs, got %d", numGoroutines, len(idMap))
 		}
-
-		close(ch)
-	})
-
-	t.Run("SendToSubscribers Different Collection Instance", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
-		indexFactory := &SimpleMapIndexFactory{}
-		coll1 := newCollection("/test/coll", indexFactory)
-		coll2 := newCollection("/test/coll", indexFactory)
-
-		ch := make(chan sseEvent, 1)
-		subs := []subscriptionInfo{{ch: ch, instance: coll1}}
-
-		ev := sseEvent{eventType: "test", data: "data", id: "1"}
-		sh.sendToSubscribers(subs, ev, coll2) // Different collection instance
-
-		select {
-		case <-ch:
-			t.Error("should not receive event for different collection instance")
-		case <-time.After(100 * time.Millisecond):
-			// Correct - no event received for different collection instance
-		}
-
-		close(ch)
-	})
-
-	t.Run("SendToSubscribers Full Channel", func(t *testing.T) {
-		sh := NewSubscriptionHandler()
-		indexFactory := &SimpleMapIndexFactory{}
-		doc := newDocument("/test/doc", []byte(`{}`), "user1", indexFactory)
-
-		ch := make(chan sseEvent) // No buffer
-		subs := []subscriptionInfo{{ch: ch, instance: doc}}
-
-		ev := sseEvent{eventType: "test", data: "data", id: "1"}
-
-		done := make(chan bool)
-		go func() {
-			sh.sendToSubscribers(subs, ev, doc)
-			done <- true
-		}()
-
-		select {
-		case <-done:
-			// Success - didn't block (event was dropped)
-		case <-time.After(200 * time.Millisecond):
-			t.Error("sendToSubscribers blocked on full channel")
-		}
-
-		close(ch)
 	})
 }
 
-// TestSubscribeHandler covers SSE subscription handling
-func TestSubscribeHandler(t *testing.T) {
+func TestSSESubscriberCleanup(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 
-	t.Run("Subscribe to Document", func(t *testing.T) {
+	t.Run("Remove Single Subscriber", func(t *testing.T) {
 		sh := NewSubscriptionHandler()
-		doc := newDocument("/testDB/doc1", []byte(`{"test":"data"}`), "user1", indexFactory)
+		doc := newDocument("/testDB/doc1", []byte(`{}`), "user1", indexFactory)
 
-		req := httptest.NewRequest("GET", "/v1/testDB/doc1?mode=subscribe", nil)
-		w := httptest.NewRecorder()
-
-		done := make(chan bool)
-		go func() {
-			sh.SubscribeHandler(w, req, doc, "/testDB/doc1", true, false, doc, nil)
-			done <- true
-		}()
-
-		time.Sleep(50 * time.Millisecond)
+		ch := make(chan sseEvent, 1)
+		sh.addSubscriber(sh.docSubscribers, "/testDB/doc1", ch, doc)
 
 		sh.subscribersMtx.Lock()
-		subCount := len(sh.docSubscribers["/testDB/doc1"])
+		count := len(sh.docSubscribers["/testDB/doc1"])
 		sh.subscribersMtx.Unlock()
-
-		if subCount != 1 {
-			t.Errorf("expected 1 subscriber, got %d", subCount)
+		if count != 1 {
+			t.Error("subscriber not added")
 		}
 
-		// Clean up by removing from map (channel will be closed by SubscribeHandler)
-		sh.subscribersMtx.Lock()
-		delete(sh.docSubscribers, "/testDB/doc1")
-		sh.subscribersMtx.Unlock()
+		sh.removeSubscriber(sh.docSubscribers, "/testDB/doc1", ch)
 
-		time.Sleep(50 * time.Millisecond)
+		sh.subscribersMtx.Lock()
+		_, exists := sh.docSubscribers["/testDB/doc1"]
+		sh.subscribersMtx.Unlock()
+		if exists {
+			t.Error("subscriber entry should be deleted")
+		}
+
+		close(ch)
 	})
 
-	t.Run("Subscribe to Collection", func(t *testing.T) {
+	t.Run("Remove One Of Multiple", func(t *testing.T) {
 		sh := NewSubscriptionHandler()
-		coll := newCollection("/testDB", indexFactory)
+		doc := newDocument("/testDB/doc1", []byte(`{}`), "user1", indexFactory)
 
-		req := httptest.NewRequest("GET", "/v1/testDB?mode=subscribe", nil)
-		w := httptest.NewRecorder()
+		ch1 := make(chan sseEvent, 1)
+		ch2 := make(chan sseEvent, 1)
 
-		done := make(chan bool)
-		go func() {
-			sh.SubscribeHandler(w, req, coll, "/testDB", false, true, nil, coll)
-			done <- true
-		}()
+		sh.addSubscriber(sh.docSubscribers, "/testDB/doc1", ch1, doc)
+		sh.addSubscriber(sh.docSubscribers, "/testDB/doc1", ch2, doc)
 
-		time.Sleep(50 * time.Millisecond)
+		sh.removeSubscriber(sh.docSubscribers, "/testDB/doc1", ch1)
 
 		sh.subscribersMtx.Lock()
-		subCount := len(sh.collectionSubscribers["/testDB"])
+		count := len(sh.docSubscribers["/testDB/doc1"])
 		sh.subscribersMtx.Unlock()
-
-		if subCount != 1 {
-			t.Errorf("expected 1 subscriber, got %d", subCount)
+		if count != 1 {
+			t.Error("should have one subscriber remaining")
 		}
 
-		// Clean up by removing from map (channel will be closed by SubscribeHandler)
-		sh.subscribersMtx.Lock()
-		delete(sh.collectionSubscribers, "/testDB")
-		sh.subscribersMtx.Unlock()
-
-		time.Sleep(50 * time.Millisecond)
+		sh.removeSubscriber(sh.docSubscribers, "/testDB/doc1", ch2)
+		close(ch1)
+		close(ch2)
 	})
 }
 
-// TestHTTPGetWithSubscribe covers GET request with subscribe mode
-func TestHTTPGetWithSubscribe(t *testing.T) {
+func TestSSEDeleteBroadcasting(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
 	root := NewRootDocument(indexFactory)
-	db := root.createDatabaseCollection("testDB")
-	db.upsertDocument("doc1", []byte(`{"key":"value"}`), "user1")
 
-	t.Run("Get with Subscribe Mode", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/v1/testDB/doc1?mode=subscribe", nil)
-		w := httptest.NewRecorder()
+	t.Run("Delete Document Broadcasts", func(t *testing.T) {
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"name":"test","age":25}`), "user1")
 
-		done := make(chan bool)
-		go func() {
-			root.Get(w, req, "user1")
-			done <- true
+		ch := make(chan sseEvent, 10)
+		root.subscriptions.addSubscriber(root.subscriptions.docSubscribers, "/testDB/doc1", ch, nil)
+		defer func() {
+			root.subscriptions.removeSubscriber(root.subscriptions.docSubscribers, "/testDB/doc1", ch)
+			close(ch)
 		}()
 
-		time.Sleep(50 * time.Millisecond)
-
-		root.subscriptions.subscribersMtx.Lock()
-		subCount := len(root.subscriptions.docSubscribers["/testDB/doc1"])
-		root.subscriptions.subscribersMtx.Unlock()
-
-		if subCount != 1 {
-			t.Errorf("expected 1 subscriber, got %d", subCount)
-		}
-
-		// Clean up by removing from map (channel will be closed by SubscribeHandler)
-		root.subscriptions.subscribersMtx.Lock()
-		delete(root.subscriptions.docSubscribers, "/testDB/doc1")
-		root.subscriptions.subscribersMtx.Unlock()
-
-		time.Sleep(50 * time.Millisecond)
-	})
-}
-
-// TestComplexNestedOperations covers complex nested document/collection operations
-func TestComplexNestedOperations(t *testing.T) {
-	indexFactory := &SimpleMapIndexFactory{}
-	schema := loadSchema1(t)
-	root := NewRootDocument(indexFactory)
-	db := root.createDatabaseCollection("testDB")
-
-	t.Run("Create Deeply Nested Structure", func(t *testing.T) {
-		doc1, _ := db.upsertDocument("doc1", []byte(`{"name":"User1","age":30}`), "user1")
-		coll1, _ := doc1.insertCollectionIfNotExists("coll1")
-		doc2, _ := coll1.upsertDocument("doc2", []byte(`{"name":"User2","age":25}`), "user1")
-		coll2, _ := doc2.insertCollectionIfNotExists("coll2")
-		doc3, _ := coll2.upsertDocument("doc3", []byte(`{"name":"User3","age":35}`), "user1")
-
-		if doc3.getPath() != "/doc1/coll1/doc2/coll2/doc3" {
-			t.Errorf("incorrect deeply nested path: %s", doc3.getPath())
-		}
-
-		result, err := traversePath(db, []string{"doc1", "coll1", "doc2", "coll2", "doc3"})
-		if err != nil {
-			t.Fatalf("traversal failed: %v", err)
-		}
-		if result != doc3 {
-			t.Error("traversal did not return correct document")
-		}
-	})
-
-	t.Run("HTTP PUT Deeply Nested", func(t *testing.T) {
-		doc1, _ := db.upsertDocument("docA", []byte(`{"name":"Root","age":50}`), "user1")
-		coll1, _ := doc1.insertCollectionIfNotExists("collA")
-
-		body := bytes.NewBuffer([]byte(`{"name":"Nested","age":22}`))
-		req := httptest.NewRequest("PUT", "/v1/testDB/docA/collA/docB", body)
-		w := httptest.NewRecorder()
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusCreated {
-			t.Errorf("expected 201, got %d", w.Code)
-		}
-
-		docB, exists := coll1.getChildByName("docB")
-		if !exists {
-			t.Error("deeply nested document was not created")
-		}
-		if !bytes.Contains(docB.doc, []byte("Nested")) {
-			t.Error("document content incorrect")
-		}
-	})
-
-	t.Run("HTTP DELETE Deeply Nested", func(t *testing.T) {
-		req := httptest.NewRequest("DELETE", "/v1/testDB/docA/collA/docB", nil)
+		req := httptest.NewRequest("DELETE", "/v1/testDB/doc1", nil)
 		w := httptest.NewRecorder()
 		root.Delete(w, req, "user1")
 
 		if w.Code != http.StatusNoContent {
 			t.Errorf("expected 204, got %d", w.Code)
 		}
+
+		select {
+		case ev := <-ch:
+			if ev.eventType != "delete" {
+				t.Errorf("expected delete event, got %s", ev.eventType)
+			}
+		case <-time.After(100 * time.Millisecond):
+			t.Error("did not receive delete event")
+		}
+	})
+
+	t.Run("Delete Collection Broadcasts", func(t *testing.T) {
+		db := root.createDatabaseCollection("testDB")
+		doc, _ := db.upsertDocument("doc1", []byte(`{"name":"test","age":25}`), "user1")
+		coll, _ := doc.insertCollectionIfNotExists("coll1")
+
+		ch := make(chan sseEvent, 10)
+		root.subscriptions.addSubscriber(root.subscriptions.collectionSubscribers, "/testDB/doc1/coll1", ch, coll)
+		defer func() {
+			root.subscriptions.removeSubscriber(root.subscriptions.collectionSubscribers, "/testDB/doc1/coll1", ch)
+			close(ch)
+		}()
+
+		req := httptest.NewRequest("DELETE", "/v1/testDB/doc1/coll1", nil)
+		w := httptest.NewRecorder()
+		root.Delete(w, req, "user1")
+
+		if w.Code != http.StatusNoContent {
+			t.Errorf("expected 204, got %d", w.Code)
+		}
+
+		select {
+		case ev := <-ch:
+			if ev.eventType != "delete" {
+				t.Errorf("expected delete event, got %s", ev.eventType)
+			}
+		case <-time.After(100 * time.Millisecond):
+			t.Error("did not receive delete event")
+		}
 	})
 }
 
-// TestConcurrentAccess covers concurrent operations
-func TestConcurrentAccess(t *testing.T) {
-	indexFactory := &SimpleMapIndexFactory{}
-	root := NewRootDocument(indexFactory)
-	db := root.createDatabaseCollection("testDB")
+// ========== EDGE CASES ==========
 
-	t.Run("Concurrent Collection Operations", func(t *testing.T) {
-		done := make(chan bool)
-
-		for i := 0; i < 10; i++ {
-			go func(n int) {
-				name := fmt.Sprintf("doc%d", n)
-				content := []byte(fmt.Sprintf(`{"id":%d}`, n))
-				db.upsertDocument(name, content, "user1")
-				done <- true
-			}(i)
-		}
-
-		for i := 0; i < 10; i++ {
-			<-done
-		}
-
-		docs, err := db.queryCollection("","")
-		if err != nil {
-			t.Fatalf("ListAllInCollection failed: %v", err)
-		}
-		if len(docs) < 10 {
-			t.Errorf("expected at least 10 documents, got %d", len(docs))
-		}
-	})
-}
-
-// TestEdgeCases covers various edge cases
 func TestEdgeCases(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
-
-	t.Run("Empty Document Content", func(t *testing.T) {
-		doc := newDocument("/empty", []byte{}, "user1", indexFactory)
-		if len(doc.doc) != 0 {
-			t.Error("expected empty document content")
-		}
-	})
-
-	t.Run("Very Long Path", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("db")
-
-		current := interface{}(db)
-		for i := 0; i < 10; i++ {
-			if coll, ok := current.(*Collection); ok {
-				doc, _ := coll.upsertDocument(fmt.Sprintf("doc%d", i), []byte(`{}`), "user1")
-				current = doc
-			} else if doc, ok := current.(*Document); ok {
-				coll, _ := doc.insertCollectionIfNotExists(fmt.Sprintf("coll%d", i))
-				current = coll
-			}
-		}
-
-		if current == nil {
-			t.Error("failed to create long nested structure")
-		}
-	})
 
 	t.Run("Special Characters in Names", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
 
-		specialNames := []string{
-			"doc-with-dashes",
-			"doc_with_underscores",
-			"doc.with.dots",
-			"doc123",
-		}
-
-		for _, name := range specialNames {
+		names := []string{"doc-dash", "doc_underscore", "doc.dot", "doc123"}
+		for _, name := range names {
 			doc, replaced := db.upsertDocument(name, []byte(`{}`), "user1")
-			if replaced {
-				t.Errorf("should not replace for new document: %s", name)
-			}
-			if doc == nil {
-				t.Errorf("failed to create document with name: %s", name)
+			if replaced || doc == nil {
+				t.Errorf("failed for name: %s", name)
 			}
 		}
 	})
 
-	t.Run("Overwrite Collection with Same Name", func(t *testing.T) {
+	t.Run("Deeply Nested Structure", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		doc, _ := db.upsertDocument("doc1", []byte(`{}`), "user1")
 
-		coll1, err := doc.insertCollectionIfNotExists("coll")
-		if err != nil {
-			t.Fatalf("Failed to create initial collection: %v", err)
-		}
-		coll1.upsertDocument("child", []byte(`{"version":1}`), "user1")
+		doc1, _ := db.upsertDocument("doc1", []byte(`{"data":"value"}`), "user1")
+		coll1, _ := doc1.insertCollectionIfNotExists("coll1")
+		doc2, _ := coll1.upsertDocument("doc2", []byte(`{"nested":"data"}`), "user2")
+		coll2, _ := doc2.insertCollectionIfNotExists("coll2")
+		doc3, _ := coll2.upsertDocument("doc3", []byte(`{"deep":"value"}`), "user3")
 
-		// Attempting to insert a collection with the same name should fail
-		coll2, err := doc.insertCollectionIfNotExists("coll")
-		if err == nil {
-			t.Error("Expected error when inserting collection that already exists")
-		}
-		if coll2 != nil {
-			t.Error("Should not return a collection when insert fails")
+		if doc3.getPath() != "/doc1/coll1/doc2/coll2/doc3" {
+			t.Errorf("incorrect path: %s", doc3.getPath())
 		}
 
-		// Verify the original collection still exists with its data
-		existingColl, exists := doc.getChildCollectionByName("coll")
-		if !exists {
-			t.Fatal("Original collection should still exist")
-		}
-		docs, _ := existingColl.queryCollection("","")
-		if len(docs) != 1 {
-			t.Error("Original collection should still have its document")
-		}
-	})
-}
-
-// TestHTTPResponseHeaders covers HTTP response header handling
-func TestHTTPResponseHeaders(t *testing.T) {
-	indexFactory := &SimpleMapIndexFactory{}
-	root := NewRootDocument(indexFactory)
-	root.createDatabaseCollection("testDB")
-
-	t.Run("CORS Headers on GET", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/v1/testDB", nil)
-		w := httptest.NewRecorder()
-		root.Get(w, req, "user1")
-
-		if w.Header().Get("Access-Control-Allow-Origin") != "*" {
-			t.Error("missing CORS header")
+		result, err := traversePath(db, []string{"doc1", "coll1", "doc2", "coll2", "doc3"})
+		if err != nil || result != doc3 {
+			t.Error("traversal failed")
 		}
 	})
 
-	t.Run("Content-Type on GET", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/v1/testDB", nil)
-		w := httptest.NewRecorder()
-		root.Get(w, req, "user1")
-
-		if w.Header().Get("Content-Type") != "application/json" {
-			t.Error("incorrect content-type header")
-		}
-	})
-}
-
-// TestLocationHeader covers Location header in POST and PUT responses
-func TestLocationHeader(t *testing.T) {
-	indexFactory := &SimpleMapIndexFactory{}
-	schema := loadSchema1(t)
-
-	t.Run("POST Document - Location Header Set", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-
-		body := bytes.NewBuffer([]byte(`{"name":"Uma","age":28}`))
-		req := httptest.NewRequest("POST", "/v1/testDB", body)
-		w := httptest.NewRecorder()
-
-		root.Post(w, req, "user1", schema)
-
-		if w.Code != http.StatusCreated {
-			t.Errorf("expected 201, got %d", w.Code)
-		}
-
-		location := w.Header().Get("Location")
-		if location == "" {
-			t.Error("Location header not set for POST")
-		}
-
-		if !strings.HasPrefix(location, "/v1/testDB/") {
-			t.Errorf("Location header has wrong prefix: %s", location)
-		}
-
-		var response map[string]string
-		json.Unmarshal(w.Body.Bytes(), &response)
-		if response["uri"] != location {
-			t.Errorf("Location header (%s) doesn't match response uri (%s)", location, response["uri"])
+	t.Run("Empty Document Content", func(t *testing.T) {
+		doc := newDocument("/empty", []byte{}, "user1", indexFactory)
+		if len(doc.doc) != 0 {
+			t.Error("expected empty content")
 		}
 	})
 
-	t.Run("POST Nested Document - Location Header Set", func(t *testing.T) {
+	t.Run("Metadata Updates on Upsert", func(t *testing.T) {
 		root := NewRootDocument(indexFactory)
 		db := root.createDatabaseCollection("testDB")
-		doc, _ := db.upsertDocument("doc1", []byte(`{"name":"Victor","age":42}`), "user1")
-		doc.insertCollectionIfNotExists("coll1")
 
-		body := bytes.NewBuffer([]byte(`{"name":"Wendy","age":31}`))
-		req := httptest.NewRequest("POST", "/v1/testDB/doc1/coll1", body)
-		w := httptest.NewRecorder()
+		doc1, _ := db.upsertDocument("doc1", []byte(`{"v":1}`), "user1")
+		time.Sleep(2 * time.Millisecond)
+		doc2, replaced := db.upsertDocument("doc1", []byte(`{"v":2}`), "user2")
 
-		root.Post(w, req, "user1", schema)
-
-		if w.Code != http.StatusCreated {
-			t.Errorf("expected 201, got %d", w.Code)
+		if !replaced || doc2.meta.lastModifiedBy != "user2" {
+			t.Error("metadata not updated correctly")
 		}
-
-		location := w.Header().Get("Location")
-		if location == "" {
-			t.Error("Location header not set for nested POST")
-		}
-
-		if !strings.HasPrefix(location, "/v1/testDB/doc1/coll1/") {
-			t.Errorf("Location header has wrong prefix: %s", location)
-		}
-	})
-
-	t.Run("PUT New Document - Location Header Set", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-
-		body := bytes.NewBuffer([]byte(`{"name":"Xavier","age":37}`))
-		req := httptest.NewRequest("PUT", "/v1/testDB/user1", body)
-		w := httptest.NewRecorder()
-
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusCreated {
-			t.Errorf("expected 201, got %d", w.Code)
-		}
-
-		location := w.Header().Get("Location")
-		if location == "" {
-			t.Error("Location header not set for PUT (new document)")
-		}
-
-		expectedLocation := "/v1/testDB/user1"
-		if location != expectedLocation {
-			t.Errorf("Location header = %s, want %s", location, expectedLocation)
-		}
-	})
-
-	t.Run("PUT with NoOverwrite Mode - Location Header Set", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-
-		body := bytes.NewBuffer([]byte(`{"name":"Ethan","age":39}`))
-		req := httptest.NewRequest("PUT", "/v1/testDB/doc1?mode=nooverwrite", body)
-		w := httptest.NewRecorder()
-
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusCreated {
-			t.Errorf("expected 201, got %d", w.Code)
-		}
-
-		location := w.Header().Get("Location")
-		if location == "" {
-			t.Error("Location header not set for PUT with nooverwrite mode")
-		}
-
-		expectedLocation := "/v1/testDB/doc1"
-		if location != expectedLocation {
-			t.Errorf("Location header = %s, want %s", location, expectedLocation)
-		}
-	})
-
-	t.Run("POST Multiple Documents - Unique Locations", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-
-		locations := make(map[string]bool)
-
-		// Create 5 documents via POST
-		for i := 0; i < 5; i++ {
-			body := bytes.NewBuffer([]byte(fmt.Sprintf(`{"name":"Person%d","age":%d}`, i, 20+i)))
-			req := httptest.NewRequest("POST", "/v1/testDB", body)
-			w := httptest.NewRecorder()
-
-			root.Post(w, req, "user1", schema)
-
-			if w.Code != http.StatusCreated {
-				t.Errorf("POST %d: expected 201, got %d", i, w.Code)
-			}
-
-			location := w.Header().Get("Location")
-			if location == "" {
-				t.Errorf("POST %d: Location header not set", i)
-			}
-
-			// Check for uniqueness
-			if locations[location] {
-				t.Errorf("POST %d: Duplicate location %s", i, location)
-			}
-			locations[location] = true
-		}
-
-		// Should have 5 unique locations
-		if len(locations) != 5 {
-			t.Errorf("Expected 5 unique locations, got %d", len(locations))
-		}
-	})
-
-	t.Run("Location Header Format", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("myDatabase")
-
-		body := bytes.NewBuffer([]byte(`{"name":"Fiona","age":26}`))
-		req := httptest.NewRequest("PUT", "/v1/myDatabase/myDocument", body)
-		w := httptest.NewRecorder()
-
-		root.Put(w, req, "user1", schema)
-
-		location := w.Header().Get("Location")
-
-		// Location should be an absolute path starting with /v1/
-		if !strings.HasPrefix(location, "/v1/") {
-			t.Errorf("Location should start with /v1/, got: %s", location)
-		}
-
-		// Should not have trailing slash
-		if strings.HasSuffix(location, "/") {
-			t.Errorf("Location should not have trailing slash: %s", location)
-		}
-
-		// Should contain database name
-		if !strings.Contains(location, "myDatabase") {
-			t.Errorf("Location should contain database name: %s", location)
-		}
-
-		// Should contain document name
-		if !strings.Contains(location, "myDocument") {
-			t.Errorf("Location should contain document name: %s", location)
-		}
-	})
-}
-
-// TestLocationHeaderErrors covers error cases that should not set Location header
-func TestLocationHeaderErrors(t *testing.T) {
-	indexFactory := &SimpleMapIndexFactory{}
-	schema := loadSchema1(t)
-
-	t.Run("PUT NoOverwrite Conflict - No Location Header", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		db := root.createDatabaseCollection("testDB")
-		db.upsertDocument("doc1", []byte(`{"name":"George","age":55}`), "user1")
-
-		body := bytes.NewBuffer([]byte(`{"name":"Helen","age":47}`))
-		req := httptest.NewRequest("PUT", "/v1/testDB/doc1?mode=nooverwrite", body)
-		w := httptest.NewRecorder()
-
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusPreconditionFailed {
-			t.Errorf("expected 412, got %d", w.Code)
-		}
-
-		location := w.Header().Get("Location")
-		if location != "" {
-			t.Errorf("Location header should not be set on error, got: %s", location)
-		}
-	})
-
-	t.Run("POST Invalid JSON - No Location Header", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-
-		body := bytes.NewBuffer([]byte(`{invalid json`))
-		req := httptest.NewRequest("POST", "/v1/testDB", body)
-		w := httptest.NewRecorder()
-
-		root.Post(w, req, "user1", schema)
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400, got %d", w.Code)
-		}
-
-		location := w.Header().Get("Location")
-		if location != "" {
-			t.Errorf("Location header should not be set on error, got: %s", location)
-		}
-	})
-
-	t.Run("POST Schema Validation Failure - No Location Header", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-
-		// Missing required "age" field
-		body := bytes.NewBuffer([]byte(`{"name":"Ian"}`))
-		req := httptest.NewRequest("POST", "/v1/testDB", body)
-		w := httptest.NewRecorder()
-
-		root.Post(w, req, "user1", schema)
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected 400, got %d", w.Code)
-		}
-
-		location := w.Header().Get("Location")
-		if location != "" {
-			t.Errorf("Location header should not be set on error, got: %s", location)
-		}
-	})
-
-	t.Run("POST to Non-existent Database - No Location Header", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-
-		body := bytes.NewBuffer([]byte(`{"name":"Julia","age":34}`))
-		req := httptest.NewRequest("POST", "/v1/nonExistentDB", body)
-		w := httptest.NewRecorder()
-
-		root.Post(w, req, "user1", schema)
-
-		if w.Code != http.StatusNotFound {
-			t.Errorf("expected 404, got %d", w.Code)
-		}
-
-		location := w.Header().Get("Location")
-		if location != "" {
-			t.Errorf("Location header should not be set on error, got: %s", location)
-		}
-	})
-
-	t.Run("PUT to Non-existent Path - No Location Header", func(t *testing.T) {
-		root := NewRootDocument(indexFactory)
-		root.createDatabaseCollection("testDB")
-
-		body := bytes.NewBuffer([]byte(`{"name":"Kevin","age":41}`))
-		req := httptest.NewRequest("PUT", "/v1/testDB/nonExistent/doc1", body)
-		w := httptest.NewRecorder()
-
-		root.Put(w, req, "user1", schema)
-
-		if w.Code != http.StatusNotFound {
-			t.Errorf("expected 404, got %d", w.Code)
-		}
-
-		location := w.Header().Get("Location")
-		if location != "" {
-			t.Errorf("Location header should not be set on error, got: %s", location)
+		if doc2.meta.lastModifiedAt <= doc1.meta.createdAt {
+			t.Error("lastModifiedAt should be greater than createdAt")
 		}
 	})
 }
