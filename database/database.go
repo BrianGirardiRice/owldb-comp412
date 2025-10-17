@@ -12,11 +12,14 @@
 package database
 
 import (
+	"cmp"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"iter"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -32,6 +35,17 @@ import (
 type indexFactory interface {
 	NewDocumentIndex() DBIndex[string, *Document]
 	NewCollectionIndex() DBIndex[string, *Collection]
+}
+
+// DBIndex defines the interface used by the databsae to manage indexed data.
+//
+// It is dependency-injected so different index implementations can be used
+// without changing database logic.
+type DBIndex[K cmp.Ordered, V any] interface {
+	Upsert(key K, onUpsert func(key K, currValue V, exists bool) (newValue V, err error)) (updated bool, err error)
+	Remove(key K, onRemove func(key K, currValue V) (err error)) (removedValue V, removed bool, err error)
+	Find(key K) (foundValue V, found bool)
+	Query(ctx context.Context, start K, end K) (iter.Seq2[K, V], error)
 }
 
 // Get retrieves the document, collection, or database specified by the path.
