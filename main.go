@@ -4,6 +4,10 @@
 // optionally preloads authentication tokens, and starts an HTTP server that
 // serves the OwlDB API.
 //
+// Additionally, main includes factory implementations for creating SkipListIndex
+// and SimpleMapIndex instances for documents and collections, which allows the
+// database package to remain decoupled from concrete index types.
+//
 // Usage:
 //
 //	go run . -s <schema-file> [-p <port>] [-t <token-file>]
