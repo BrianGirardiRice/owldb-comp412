@@ -512,7 +512,7 @@ func TestHTTPOperations(t *testing.T) {
 			name:       "DELETE Database Not Found",
 			method:     "DELETE",
 			path:       "/v1/nonExistentDB",
-			wantStatus: http.StatusBadRequest,
+			wantStatus: http.StatusNotFound,
 		},
 		{
 			name:   "DELETE Document Success",
