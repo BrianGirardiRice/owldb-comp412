@@ -119,32 +119,35 @@ func (rd *rootDocument) Get(w http.ResponseWriter, r *http.Request, username str
 			allDocsJson = append(allDocsJson, marshalled)
 		}
 
-		encoded, err := json.Marshal(allDocsJson)
+		response, err := json.Marshal(allDocsJson)
 		if err != nil {
 			slog.Error("Get: error marshaling documents", "error", err)
 			http.Error(w, `"internal server error"`, http.StatusInternalServerError)
 			return
 		}
 
-		slog.Info("Get: success")
+		slog.Info("GetCollection: success")
 		w.WriteHeader(http.StatusOK)
-		w.Write(encoded)
+		if _, err := w.Write(response); err != nil {
+			slog.Error("Failed to write HTTP response", "error", err)
+		}
 	} else if isDocument {
 		if r.URL.Query().Get("interval") != "" {
 			slog.Error("Get: Should not specify an interval for GET on a document", "interval", r.URL.Query().Get("interval"))
 			http.Error(w, "Should not specify an interval for GET on a document", http.StatusBadRequest)
 		}
 		// Getting document
-		marshalled, err := json.Marshal(document)
+		response, err := json.Marshal(document)
 		if err != nil {
 			slog.Error("Get: error marshaling documents", "error", err)
 			http.Error(w, "Error marshalling document: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
+		slog.Info("GetDocument: success")
 		w.WriteHeader(http.StatusOK)
-		w.Write(marshalled)
-		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write(response); err != nil {
+			slog.Error("Failed to write HTTP response", "error", err)
+		}
 	} else {
 		slog.Error("Path does not lead to a valid document or collection", "requested_path", strings.Join(parts, "/"), "error", err)
 		http.Error(w, "Error: path does not lead to a valid document or collection.", http.StatusBadRequest)
@@ -276,7 +279,9 @@ func (rd *rootDocument) createDatabase(w http.ResponseWriter, r *http.Request, u
 	}
 
 	w.WriteHeader(http.StatusCreated)
-	w.Write(response)
+	if _, err := w.Write(response); err != nil {
+		slog.Error("Failed to write HTTP response", "error", err)
+	}
 }
 
 // putPath handles writing a new document or collection at the given database path.
@@ -368,15 +373,17 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 		w.Header().Set("Location", uri)
 
 		response, err := json.Marshal(map[string]string{"uri": uri})
+		if err != nil {
+			slog.Error("JSON marshaling failed", "database", databaseName, "path", document.getPath(), "error", err)
+			http.Error(w, "Internal error.", http.StatusInternalServerError)
+		}
 		if replaced {
 			w.WriteHeader(http.StatusOK)
 		} else {
 			w.WriteHeader(http.StatusCreated)
 		}
-		w.Write(response)
-		if err != nil {
-			slog.Error("JSON marshaling failed", "database", databaseName, "error", err)
-			http.Error(w, "Internal error.", http.StatusInternalServerError)
+		if _, err := w.Write(response); err != nil {
+			slog.Error("Failed to write HTTP response", "error", err)
 		}
 
 		slog.Info("Broadcasting document update", "path", fullDocPath)
@@ -385,8 +392,8 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 	} else if isDocument {
 		// Parent is a Document. Uploading collection.
 
-		collection, err1 := document.insertCollectionIfNotExists(fileName)
-		if err1 != nil {
+		collection, err := document.insertCollectionIfNotExists(fileName)
+		if err != nil {
 			slog.Error("Error uploading collection: already exists", "requested_path", trimmed_path, "collection_name", fileName)
 			http.Error(w, "Collection already exists at this path.", http.StatusBadRequest)
 			return
@@ -396,12 +403,14 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 		uri := "/v1/" + databaseName + collection.getPath()
 		w.Header().Set("Location", uri)
 
-		response, err2 := json.Marshal(map[string]string{"uri": uri})
-		w.WriteHeader(http.StatusCreated)
-		w.Write(response)
-		if err2 != nil {
-			slog.Error("JSON marshaling failed", "database", databaseName, "path", document.getPath(), "error", err2)
+		response, err := json.Marshal(map[string]string{"uri": uri})
+		if err != nil {
+			slog.Error("JSON marshaling failed", "database", databaseName, "path", document.getPath(), "error", err)
 			http.Error(w, "Internal error.", http.StatusInternalServerError)
+		}
+		w.WriteHeader(http.StatusCreated)
+		if _, err := w.Write(response); err != nil {
+			slog.Error("Failed to write HTTP response", "error", err)
 		}
 
 		// Shouldn't broadcast collection creation for a document
@@ -477,7 +486,9 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 		}
 		responseBytes, _ := json.Marshal(response)
 		w.WriteHeader(http.StatusOK)
-		w.Write(responseBytes)
+		if _, err := w.Write(responseBytes); err != nil {
+			slog.Error("Failed to write HTTP response", "error", err)
+		}
 		return
 	}
 
@@ -592,7 +603,9 @@ func patchDocument(w http.ResponseWriter, parentCollection *Collection, document
 
 	responseBytes, _ := json.Marshal(response)
 	w.WriteHeader(http.StatusOK)
-	w.Write(responseBytes)
+	if _, err := w.Write(responseBytes); err != nil {
+		slog.Error("Failed to write HTTP response", "error", err)
+	}
 
 	if err != nil {
 		return nil, true
@@ -660,7 +673,9 @@ func (rd *rootDocument) deleteDatabase(w http.ResponseWriter, r *http.Request, u
 	}
 	slog.Info("Database deleted successfully", "name", databaseName)
 	w.WriteHeader(http.StatusNoContent)
-	w.Write(response)
+	if _, err := w.Write(response); err != nil {
+		slog.Error("Failed to write HTTP response", "error", err)
+	}
 }
 
 // deletePath deletes a document or collection at the specified nested path.
@@ -805,7 +820,9 @@ func (rd *rootDocument) deletePath(w http.ResponseWriter, r *http.Request, usern
 	}
 	slog.Info("Deleted file successfully", "path", "/"+strings.Join(parts[1:], "/"))
 	w.WriteHeader(http.StatusNoContent)
-	w.Write(response)
+	if _, err := w.Write(response); err != nil {
+		slog.Error("Failed to write HTTP response", "error", err)
+	}
 }
 
 // genDocName creates a cryptographically secure random string of n bytes,
