@@ -446,6 +446,9 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 //
 // Called by the HTTP handler to serve PATCH requests.
 func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username string, schema *jsonschema.Schema) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json")
+
 	path := r.URL.Path
 	trimmed_path := strings.Trim(path, "/")
 	parts := strings.Split(trimmed_path, "/")
@@ -493,12 +496,14 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 	operations, err := parsePatchOperations(patchData)
 	if err != nil {
 		slog.Error("Error parsing patch operations", "error", err)
+		documentURI := "/v1/" + databaseName + document.getPath()
 		response := map[string]interface{}{
-			"uri":         "/v1/" + databaseName + document.getPath(),
+			"uri":         documentURI,
 			"patchFailed": true,
 			"message":     fmt.Sprintf("Invalid patch format: %s", err.Error()),
 		}
 		responseBytes, _ := json.Marshal(response)
+		w.Header().Set("Location", documentURI)
 		w.WriteHeader(http.StatusOK)
 		if _, err := w.Write(responseBytes); err != nil {
 			slog.Error("Failed to write HTTP response", "error", err)
@@ -550,12 +555,21 @@ func (rd *rootDocument) Patch(w http.ResponseWriter, r *http.Request, username s
 //
 // Returns the updated document and a boolean indicating if the operation failed.
 func patchDocument(w http.ResponseWriter, parentCollection *Collection, documentName string, databaseName string, operations []patchOperation, schema *jsonschema.Schema, username string) (*Document, bool) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json")
+
 	var documentPath string
+
+	// If this is set, do not return a response — we're dealing with it in the handler.
+	skipResponse := false
 
 	// Use the index's Upsert with onUpsert callback for atomic modification
 	_, err := parentCollection.index.Upsert(documentName, func(key string, currDoc *Document, exists bool) (*Document, error) {
 		if !exists {
-			return nil, fmt.Errorf("document not found")
+			slog.Error("patchDocument failed — not found")
+			http.Error(w, "Document not found", http.StatusNotFound)
+			skipResponse = true
+			return nil, fmt.Errorf("patchDocument failed — not found")
 		}
 
 		// Capture the document path for response construction
@@ -570,6 +584,9 @@ func patchDocument(w http.ResponseWriter, parentCollection *Collection, document
 		// Unmarshal into JSONValue
 		var currentDoc jsondata.JSONValue
 		if err := json.Unmarshal(currentDocBytes, &currentDoc); err != nil {
+			slog.Error("Internal error: could not parse current document.")
+			http.Error(w, "Document not found", http.StatusInternalServerError)
+			skipResponse = true
 			return nil, fmt.Errorf("Internal error: could not parse current document.")
 		}
 
@@ -589,6 +606,9 @@ func patchDocument(w http.ResponseWriter, parentCollection *Collection, document
 		// Marshal the patched document back to bytes
 		patchedBytes, err := json.Marshal(patchedDoc)
 		if err != nil {
+			slog.Error("Internal error: could not serialize patched document.")
+			http.Error(w, "Document not found", http.StatusInternalServerError)
+			skipResponse = true
 			return nil, fmt.Errorf("Internal error: could not serialize patched document.")
 		}
 
@@ -600,32 +620,36 @@ func patchDocument(w http.ResponseWriter, parentCollection *Collection, document
 		return &newDoc, nil
 	})
 
-	// Build response based on result
-	var response map[string]interface{}
-	if err != nil {
-		slog.Info("Patch failed", "error", err, "path", documentPath)
-		response = map[string]interface{}{
-			"uri":         "/v1/" + databaseName + documentPath,
-			"patchFailed": true,
-			"message":     err.Error(),
+	if !skipResponse {
+		// Build response based on result
+		documentURI := "/v1/" + databaseName + documentPath
+		var response map[string]interface{}
+		if err != nil {
+			slog.Info("Patch failed", "error", err, "path", documentPath)
+			response = map[string]interface{}{
+				"uri":         documentURI,
+				"patchFailed": true,
+				"message":     err.Error(),
+			}
+		} else {
+			response = map[string]interface{}{
+				"uri":         documentURI,
+				"patchFailed": false,
+				"message":     "patch applied",
+			}
+			slog.Info("Patch applied successfully", "path", documentPath)
 		}
-	} else {
-		response = map[string]interface{}{
-			"uri":         "/v1/" + databaseName + documentPath,
-			"patchFailed": false,
-			"message":     "patch applied",
+
+		w.Header().Set("Location", documentURI)
+		responseBytes, _ := json.Marshal(response)
+		w.WriteHeader(http.StatusOK)
+		if _, err := w.Write(responseBytes); err != nil {
+			slog.Error("Failed to write HTTP response", "error", err)
 		}
-		slog.Info("Patch applied successfully", "path", documentPath)
-	}
 
-	responseBytes, _ := json.Marshal(response)
-	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(responseBytes); err != nil {
-		slog.Error("Failed to write HTTP response", "error", err)
-	}
-
-	if err != nil {
-		return nil, true
+		if err != nil {
+			return nil, true
+		}
 	}
 
 	// Retrieve the updated document for broadcasting
@@ -857,4 +881,3 @@ func genDocName(n int) (string, error) {
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
-

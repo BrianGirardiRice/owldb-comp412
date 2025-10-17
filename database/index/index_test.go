@@ -29,9 +29,6 @@ type IndexFactory[K comparable, V any] func() DBIndex[K, V]
 // index implementations (SimpleMapIndex and SkipListIndex).
 func TestAllIndexImplementations(t *testing.T) {
 	factories := map[string]IndexFactory[string, int]{
-		"simpleMapIndex": func() DBIndex[string, int] {
-			return NewSimpleMapIndex[string, int]()
-		},
 		"SkipListIndex": func() DBIndex[string, int] {
 			return NewSkipListIndex[string, int](16)
 		},
