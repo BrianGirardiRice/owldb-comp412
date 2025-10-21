@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+	"strings"
 )
 
 // baseDocument is embedded by all document types.
@@ -204,4 +205,19 @@ func (d *Document) deleteCollection(name string) (deleted bool, err error) {
 	// The Remove method returns the removed value, a boolean indicating if it was removed, and an error.
 	_, deleted, err = d.index.Remove(name, nil)
 	return deleted, err
+}
+
+// getDocumentName extracts the document name from a full document path.
+// Example: "/testDB/doc1" -> "doc1"
+// Example: "/testDB/users/user123" -> "user123"
+func getDocumentName(path string) string {
+	if path == "" || path == "/" {
+		return ""
+	}
+	path = strings.TrimRight(path, "/")
+	idx := strings.LastIndex(path, "/")
+	if idx < 0 {
+		return path
+	}
+	return path[idx+1:]
 }

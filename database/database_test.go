@@ -1372,3 +1372,153 @@ func TestEdgeCases(t *testing.T) {
 		}
 	})
 }
+
+// Test for interval-based subscriptions
+func TestSSEIntervalSubscriptions(t *testing.T) {
+	indexFactory := &SimpleMapIndexFactory{}
+	root := NewRootDocument(indexFactory)
+
+	t.Run("Interval Subscription Update Within Range", func(t *testing.T) {
+		db := root.createDatabaseCollection("testDB")
+		
+		// Create some documents
+		db.upsertDocument("doc1", []byte(`{"value":1}`), "user1")
+		db.upsertDocument("doc5", []byte(`{"value":5}`), "user1")
+		db.upsertDocument("doc9", []byte(`{"value":9}`), "user1")
+
+		// Subscribe to interval [doc3, doc7]
+		ch := make(chan sseEvent, 10)
+		root.subscriptions.addIntervalSubscriber("/testDB", ch, db, "doc3", "doc7")
+		defer func() {
+			root.subscriptions.removeIntervalSubscriber("/testDB", ch)
+			close(ch)
+		}()
+
+		// Update doc5 (within range) - should receive event
+		doc5, _ := db.getChildByName("doc5")
+		root.subscriptions.broadcastUpdate("/testDB/doc5", doc5, db)
+
+		select {
+		case ev := <-ch:
+			if ev.eventType != "update" {
+				t.Errorf("expected update event, got %s", ev.eventType)
+			}
+		case <-time.After(100 * time.Millisecond):
+			t.Error("did not receive update event for doc within interval")
+		}
+
+		// Update doc1 (outside range) - should NOT receive event
+		doc1, _ := db.getChildByName("doc1")
+		root.subscriptions.broadcastUpdate("/testDB/doc1", doc1, db)
+
+		select {
+		case <-ch:
+			t.Error("should not receive event for doc outside interval")
+		case <-time.After(100 * time.Millisecond):
+			// Correct - no event
+		}
+	})
+
+	t.Run("Interval Subscription Delete Within Range", func(t *testing.T) {
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc2", []byte(`{"value":2}`), "user1")
+		db.upsertDocument("doc5", []byte(`{"value":5}`), "user1")
+
+		ch := make(chan sseEvent, 10)
+		root.subscriptions.addIntervalSubscriber("/testDB", ch, db, "doc2", "doc6")
+		defer func() {
+			root.subscriptions.removeIntervalSubscriber("/testDB", ch)
+			close(ch)
+		}()
+
+		// Delete doc5 (within range)
+		root.subscriptions.broadcastDelete("/testDB/doc5", db)
+
+		select {
+		case ev := <-ch:
+			if ev.eventType != "delete" {
+				t.Errorf("expected delete event, got %s", ev.eventType)
+			}
+		case <-time.After(100 * time.Millisecond):
+			t.Error("did not receive delete event for doc within interval")
+		}
+	})
+
+	t.Run("Interval Subscription Open Start", func(t *testing.T) {
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"value":1}`), "user1")
+		db.upsertDocument("doc5", []byte(`{"value":5}`), "user1")
+		db.upsertDocument("doc9", []byte(`{"value":9}`), "user1")
+
+		// Subscribe to interval [, doc6] (everything up to doc6)
+		ch := make(chan sseEvent, 10)
+		root.subscriptions.addIntervalSubscriber("/testDB", ch, db, "", "doc6")
+		defer func() {
+			root.subscriptions.removeIntervalSubscriber("/testDB", ch)
+			close(ch)
+		}()
+
+		// Update doc5 (within range)
+		doc5, _ := db.getChildByName("doc5")
+		root.subscriptions.broadcastUpdate("/testDB/doc5", doc5, db)
+
+		select {
+		case ev := <-ch:
+			if ev.eventType != "update" {
+				t.Errorf("expected update event, got %s", ev.eventType)
+			}
+		case <-time.After(100 * time.Millisecond):
+			t.Error("did not receive update event")
+		}
+
+		// Update doc9 (outside range)
+		doc9, _ := db.getChildByName("doc9")
+		root.subscriptions.broadcastUpdate("/testDB/doc9", doc9, db)
+
+		select {
+		case <-ch:
+			t.Error("should not receive event for doc outside interval")
+		case <-time.After(100 * time.Millisecond):
+			// Correct
+		}
+	})
+
+	t.Run("Interval Subscription Open End", func(t *testing.T) {
+		db := root.createDatabaseCollection("testDB")
+		db.upsertDocument("doc1", []byte(`{"value":1}`), "user1")
+		db.upsertDocument("doc5", []byte(`{"value":5}`), "user1")
+		db.upsertDocument("doc9", []byte(`{"value":9}`), "user1")
+
+		// Subscribe to interval [doc5, ] (everything from doc5 onwards)
+		ch := make(chan sseEvent, 10)
+		root.subscriptions.addIntervalSubscriber("/testDB", ch, db, "doc5", "")
+		defer func() {
+			root.subscriptions.removeIntervalSubscriber("/testDB", ch)
+			close(ch)
+		}()
+
+		// Update doc9 (within range)
+		doc9, _ := db.getChildByName("doc9")
+		root.subscriptions.broadcastUpdate("/testDB/doc9", doc9, db)
+
+		select {
+		case ev := <-ch:
+			if ev.eventType != "update" {
+				t.Errorf("expected update event, got %s", ev.eventType)
+			}
+		case <-time.After(100 * time.Millisecond):
+			t.Error("did not receive update event")
+		}
+
+		// Update doc1 (outside range)
+		doc1, _ := db.getChildByName("doc1")
+		root.subscriptions.broadcastUpdate("/testDB/doc1", doc1, db)
+
+		select {
+		case <-ch:
+			t.Error("should not receive event for doc outside interval")
+		case <-time.After(100 * time.Millisecond):
+			// Correct
+		}
+	})
+}
