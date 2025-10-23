@@ -71,7 +71,7 @@ func (a *mockAuth) Logout(w http.ResponseWriter, r *http.Request) {
 // requests.
 func (a *mockAuth) ValidateToken(token string) (string, bool) {
 	if token == "valid_token" {
-		return "test_user", true
+		return "testUser1", true
 	}
 	return "", false
 }
@@ -85,7 +85,7 @@ func TestOptionsMiddleware(t *testing.T) {
 	h := NewHandler(db, nil, auth)
 	topHandler := New(h)
 
-	req := httptest.NewRequest(http.MethodOptions, "/v1/some-db/some-doc", nil)
+	req := httptest.NewRequest(http.MethodOptions, "/v1/testDB/testDoc1", nil)
 	rec := httptest.NewRecorder()
 
 	topHandler.ServeHTTP(rec, req)
@@ -93,15 +93,19 @@ func TestOptionsMiddleware(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status %d, got %d; body=%s", http.StatusOK, rec.Code, rec.Body.String())
 	}
+
 	if allow := rec.Header().Get("Allow"); allow == "" || !strings.Contains(allow, "GET") {
 		t.Fatalf("expected Allow header to contain GET, got %q", allow)
 	}
+
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
 		t.Fatalf("expected Access-Control-Allow-Origin '*', got %q", got)
 	}
+
 	if got := rec.Header().Get("Access-Control-Allow-Methods"); !strings.Contains(got, "GET") {
 		t.Fatalf("expected Access-Control-Allow-Methods to contain GET, got %q", got)
 	}
+
 	if got := rec.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(got, "Authorization") {
 		t.Fatalf("expected Access-Control-Allow-Headers to include Authorization, got %q", got)
 	}
@@ -115,7 +119,7 @@ func TestRouting_GET(t *testing.T) {
 	h := NewHandler(db, nil, auth)
 	topHandler := New(h)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/mydb/doc1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/testDB/testDoc1", nil)
 	req.Header.Set("Authorization", "Bearer valid_token")
 	rec := httptest.NewRecorder()
 
@@ -124,6 +128,7 @@ func TestRouting_GET(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
 	}
+
 	if body := rec.Body.String(); body != "GET" {
 		t.Fatalf("expected body 'GET', got %q", body)
 	}
@@ -137,7 +142,7 @@ func TestRouting_POST(t *testing.T) {
 	h := NewHandler(db, nil, auth)
 	topHandler := New(h)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/mydb/", strings.NewReader("{}"))
+	req := httptest.NewRequest(http.MethodPost, "/v1/testDB/", strings.NewReader("{}"))
 	req.Header.Set("Authorization", "Bearer valid_token")
 	rec := httptest.NewRecorder()
 
@@ -146,6 +151,7 @@ func TestRouting_POST(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
 	}
+
 	if body := rec.Body.String(); body != "POST" {
 		t.Fatalf("expected body 'POST', got %q", body)
 	}
@@ -159,7 +165,7 @@ func TestRouting_PUT(t *testing.T) {
 	h := NewHandler(db, nil, auth)
 	topHandler := New(h)
 
-	req := httptest.NewRequest(http.MethodPut, "/v1/mydb/doc1", strings.NewReader("{}"))
+	req := httptest.NewRequest(http.MethodPut, "/v1/testDB/testDoc1", strings.NewReader("{}"))
 	req.Header.Set("Authorization", "Bearer valid_token")
 	rec := httptest.NewRecorder()
 
@@ -168,6 +174,7 @@ func TestRouting_PUT(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
 	}
+
 	if body := rec.Body.String(); body != "PUT" {
 		t.Fatalf("expected body 'PUT', got %q", body)
 	}
@@ -181,7 +188,7 @@ func TestRouting_DELETE(t *testing.T) {
 	h := NewHandler(db, nil, auth)
 	topHandler := New(h)
 
-	req := httptest.NewRequest(http.MethodDelete, "/v1/mydb/doc1", nil)
+	req := httptest.NewRequest(http.MethodDelete, "/v1/testDB/testDoc1", nil)
 	req.Header.Set("Authorization", "Bearer valid_token")
 	rec := httptest.NewRecorder()
 
@@ -190,6 +197,7 @@ func TestRouting_DELETE(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
 	}
+
 	if body := rec.Body.String(); body != "DELETE" {
 		t.Fatalf("expected body 'DELETE', got %q", body)
 	}
@@ -203,7 +211,7 @@ func TestRouting_PATCH(t *testing.T) {
 	h := NewHandler(db, nil, auth)
 	topHandler := New(h)
 
-	req := httptest.NewRequest(http.MethodPatch, "/v1/mydb/doc1", strings.NewReader("{}"))
+	req := httptest.NewRequest(http.MethodPatch, "/v1/testDB/testDoc1", strings.NewReader("{}"))
 	req.Header.Set("Authorization", "Bearer valid_token")
 	rec := httptest.NewRecorder()
 
@@ -212,6 +220,7 @@ func TestRouting_PATCH(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
 	}
+
 	if body := rec.Body.String(); body != "PATCH" {
 		t.Fatalf("expected body 'PATCH', got %q", body)
 	}
@@ -226,7 +235,7 @@ func TestAuthenticationRequired(t *testing.T) {
 	topHandler := New(h)
 
 	// Request without Authorization header
-	req := httptest.NewRequest(http.MethodGet, "/v1/mydb/doc1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/testDB/testDoc1", nil)
 	rec := httptest.NewRecorder()
 
 	topHandler.ServeHTTP(rec, req)
@@ -244,7 +253,7 @@ func TestInvalidToken(t *testing.T) {
 	h := NewHandler(db, nil, auth)
 	topHandler := New(h)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/mydb/doc1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/testDB/testDoc1", nil)
 	req.Header.Set("Authorization", "Bearer invalid_token")
 	rec := httptest.NewRecorder()
 
@@ -263,7 +272,7 @@ func TestUnsupportedMethod(t *testing.T) {
 	h := NewHandler(db, nil, auth)
 	topHandler := New(h)
 
-	req := httptest.NewRequest(http.MethodHead, "/v1/mydb/doc1", nil)
+	req := httptest.NewRequest(http.MethodHead, "/v1/testDB/testDoc1", nil)
 	req.Header.Set("Authorization", "Bearer valid_token")
 	rec := httptest.NewRecorder()
 
@@ -282,7 +291,7 @@ func TestAuthLogin(t *testing.T) {
 	h := NewHandler(db, nil, auth)
 	topHandler := New(h)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth", strings.NewReader(`{"username":"testuser"}`))
+	req := httptest.NewRequest(http.MethodPost, "/auth", strings.NewReader(`{"username":"testUser1"}`))
 	rec := httptest.NewRecorder()
 
 	topHandler.ServeHTTP(rec, req)
@@ -290,9 +299,11 @@ func TestAuthLogin(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status %d for login, got %d", http.StatusOK, rec.Code)
 	}
+
 	if body := rec.Body.String(); body != "LOGIN" {
 		t.Fatalf("expected body 'LOGIN', got %q", body)
 	}
+
 	if !auth.loginCalled {
 		t.Fatal("expected Login to be called")
 	}
@@ -315,9 +326,11 @@ func TestAuthLogout(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status %d for logout, got %d", http.StatusOK, rec.Code)
 	}
+
 	if body := rec.Body.String(); body != "LOGOUT" {
 		t.Fatalf("expected body 'LOGOUT', got %q", body)
 	}
+
 	if !auth.logoutCalled {
 		t.Fatal("expected Logout to be called")
 	}
@@ -339,6 +352,7 @@ func TestAuthLogoutWithoutToken(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected status %d for logout without token, got %d", http.StatusUnauthorized, rec.Code)
 	}
+
 	if auth.logoutCalled {
 		t.Fatal("expected Logout NOT to be called without valid token")
 	}
