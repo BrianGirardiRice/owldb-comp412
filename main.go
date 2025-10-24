@@ -13,6 +13,8 @@
 // go build
 // ./owldb-p1group34 -s <schema-file> [-p <port>] [-t <token-file>]
 //
+// or:
+//
 //	go build -o owldb
 //	./owldb -s <schema-file> [-p <port>] [-t <token-file>]
 //
