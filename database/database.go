@@ -461,6 +461,12 @@ func (rd *rootDocument) uploadHandler(w http.ResponseWriter, r *http.Request, pa
 		bytes, err := io.ReadAll(r.Body)
 		if err != nil {
 			// handle error
+			slog.Error("Error reading body", "error", err)
+			w.WriteHeader(http.StatusBadRequest)
+			_, err := w.Write([]byte("\"Error reading request body.\""))
+			if err != nil {
+				slog.Error("Failed to write HTTP error response", "error", err)
+			}
 			return
 		}
 
