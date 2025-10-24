@@ -10,7 +10,11 @@
 //
 // Usage:
 //
-//	go run . -s <schema-file> [-p <port>] [-t <token-file>]
+// go build
+// ./owldb-p1group34 -s <schema-file> [-p <port>] [-t <token-file>]
+//
+//	go build -o owldb
+//	./owldb -s <schema-file> [-p <port>] [-t <token-file>]
 //
 // Flags:
 //
@@ -20,8 +24,11 @@
 //
 // Examples:
 //
-//	go run main.go -s schema.json
-//	go run main.go -s schema.json -t tokens.json -p 8080
+//	go build -o owldb
+//	./owldb -s test_files/schemas/schema1.json
+//
+//	go build -o owldb
+//	./owldb -s test_files/schemas/schema1.json -p 8080 -t test_iles/tokens/token1.json
 package main
 
 import (
