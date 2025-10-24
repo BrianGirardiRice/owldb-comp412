@@ -12,7 +12,7 @@ import (
 )
 
 // Test_TokenStorage_SaveGetDelete verifies that TokenStorage correctly saves,
-// retrieves, and deletes tokens, and rejects duplicate saves.
+// gets, and deletes tokens, and rejects any duplicate saves.
 func Test_TokenStorage_SaveGetDelete(t *testing.T) {
 	store := NewTokenStorage()
 	token := "test_token"
@@ -51,8 +51,8 @@ func Test_TokenStorage_SaveGetDelete(t *testing.T) {
 	}
 }
 
-// Test_TokenStorage_ExpiredCleanup ensures expired tokens are removed
-// by the janitor goroutine.
+// Test_TokenStorage_ExpiredCleanup checks that expired tokens are removed
+// by the GC goroutine.
 func Test_TokenStorage_ExpiredCleanup(t *testing.T) {
 	store := NewTokenStorage()
 	token := "expired"
@@ -66,14 +66,17 @@ func Test_TokenStorage_ExpiredCleanup(t *testing.T) {
 	}
 }
 
-// Test_generateToken_LengthAndUniqueness checks that generated tokens are unique
+// Test_generateToken_Uniqueness checks that generated tokens are unique
 // and non-empty for 32-length inputs.
-func Test_generateToken_LengthAndUniqueness(t *testing.T) {
-	token1, err := generateToken(32)
+func Test_generateToken_Uniqueness(t *testing.T) {
+	token1, err := generateToken()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	token2, _ := generateToken(32)
+	token2, _ := generateToken()
+
+	// Checking if the tokens are unique, highly improbably that
+	// they're the same.
 	if token1 == token2 {
 		t.Errorf("expected different tokens, got identical")
 	}
@@ -92,11 +95,13 @@ func Test_Auth_Login_Success(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/auth", bytes.NewReader(body))
 	w := httptest.NewRecorder()
 
+	// Checking if the Login route works.
 	service.Login(w, req)
 
 	resp := w.Result()
 	defer resp.Body.Close()
 
+	// Success.
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected status 200, got %d", resp.StatusCode)
 	}
@@ -111,7 +116,7 @@ func Test_Auth_Login_Success(t *testing.T) {
 		t.Errorf("expected token in response")
 	}
 
-	// Validate token exists in store
+	// Validate token exists in store.
 	if _, ok, _ := store.Get(token); !ok {
 		t.Errorf("token not saved in store")
 	}
@@ -126,9 +131,20 @@ func Test_Auth_Login_InvalidPayload(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/auth", strings.NewReader("{bad json"))
 	w := httptest.NewRecorder()
 
+	// Should fail since JSON isn't properly completed.
 	service.Login(w, req)
 
 	if w.Result().StatusCode != http.StatusBadRequest {
+		t.Errorf("expected 400 for invalid payload")
+	}
+
+	req2 := httptest.NewRequest(http.MethodPost, "/auth", strings.NewReader("{bad json:}"))
+	w2 := httptest.NewRecorder()
+
+	// Should fail since JSON isn't properly formatted.
+	service.Login(w2, req2)
+
+	if w2.Result().StatusCode != http.StatusBadRequest {
 		t.Errorf("expected 400 for invalid payload")
 	}
 }
@@ -155,8 +171,7 @@ func Test_Auth_Logout_Success(t *testing.T) {
 	store := NewTokenStorage()
 	service := NewAuth(store)
 
-	// Prepare token
-	token, _ := generateToken(32)
+	token, _ := generateToken()
 	store.Save(token, "test_user", time.Now().Add(time.Hour))
 
 	req := httptest.NewRequest(http.MethodDelete, "/auth", nil)
@@ -169,7 +184,7 @@ func Test_Auth_Logout_Success(t *testing.T) {
 		t.Errorf("expected 204, got %d", w.Result().StatusCode)
 	}
 
-	// Ensure token removed
+	// Ensure token was deleted.
 	if _, ok, _ := store.Get(token); ok {
 		t.Errorf("expected token to be deleted after logout")
 	}
@@ -214,21 +229,21 @@ func Test_Auth_ValidateToken(t *testing.T) {
 	store := NewTokenStorage()
 	service := NewAuth(store)
 
-	// Valid token
-	token, _ := generateToken(32)
+	// Valid token.
+	token, _ := generateToken()
 	user := "test_user"
 	expiry := time.Now().Add(time.Hour)
 	store.Save(token, user, expiry)
 
-	u, ok := service.ValidateToken(token)
-	if !ok || u != user {
-		t.Errorf("expected valid token for user %s, got %s ok=%v", user, u, ok)
+	username, ok := service.ValidateToken(token)
+	if !ok || username != user {
+		t.Errorf("expected valid token for user %s, got %s ok=%v", user, username, ok)
 	}
 
 	// Expired token
 	expired := "expired"
 	store.Save(expired, user, time.Now().Add(-time.Hour))
-	u, ok = service.ValidateToken(expired)
+	_, ok = service.ValidateToken(expired)
 	if ok {
 		t.Errorf("expected expired token to be invalid, got ok=true")
 	}
@@ -244,18 +259,6 @@ func Test_TokenStorage_DeleteNonExistent(t *testing.T) {
 	}
 	if deleted {
 		t.Errorf("expected false for deleting non-existent token")
-	}
-}
-
-// Test_generateToken_ZeroLength ensures generateToken returns a valid,
-// non-empty token even when given length 0.
-func Test_generateToken_ZeroLength(t *testing.T) {
-	token, err := generateToken(0)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(token) == 0 {
-		t.Errorf("expected non-empty token even with zero length input")
 	}
 }
 
@@ -278,7 +281,6 @@ func Test_TokenStorage_ManualJanitorCleanup(t *testing.T) {
 	store.Save("expired_token", "user", expired)
 	store.Save("valid_token", "user", valid)
 
-	// Manually invoke GC logic if exposed or wait for goroutine
 	store.GC(time.Now())
 
 	_, okExpired, _ := store.Get("expired_token")

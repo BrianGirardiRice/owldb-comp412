@@ -31,7 +31,7 @@ func NewAuth(store tokenStore) *auth {
 
 // Login handles POST /auth requests.
 //
-// It expects a JSON body containing a username, generates a random token,
+// Expects a JSON body containing a username, generates a random token,
 // stores it with an expiration time (1 hour), and returns the token in JSON form.
 //
 // Returns HTTP 400 for invalid payloads, and HTTP 500 for internal errors.
@@ -53,8 +53,8 @@ func (a *auth) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	//Generate secure random token (32 bytes)
-	token, err := generateToken(32)
+	//Generate secure random token
+	token, err := generateToken()
 	if err != nil {
 		slog.Error("Login: error generating token:")
 		w.WriteHeader(http.StatusInternalServerError)
@@ -87,7 +87,7 @@ func (a *auth) Login(w http.ResponseWriter, r *http.Request) {
 
 // Logout handles DELETE /auth requests.
 //
-// It expects an `Authorization: Bearer <token>` header, removes the corresponding
+// Expects an `Authorization: Bearer <token>` header, removes the corresponding
 // token from storage, and responds with HTTP 204 on success.
 //
 // Returns HTTP 401 if the token is missing, malformed, or invalid.

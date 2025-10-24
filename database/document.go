@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"time"
 	"strings"
+	"time"
 )
 
 // baseDocument is embedded by all document types.

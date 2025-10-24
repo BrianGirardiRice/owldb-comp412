@@ -167,6 +167,8 @@ func (f *SimpleMapIndexFactory) NewCollectionIndex() DBIndex[string, *Collection
 	return newSimpleMapIndex[string, *Collection]()
 }
 
+//TESTS BEGIN HERE
+
 // TestRootDocument ensures basic database creation, retrieval, and deletion.
 func TestRootDocument(t *testing.T) {
 	indexFactory := &SimpleMapIndexFactory{}
@@ -1197,26 +1199,54 @@ func TestSSEHelperFunctions(t *testing.T) {
 	})
 
 	t.Run("GetParentPath", func(t *testing.T) {
-		tests := []struct {
-			path     string
-			expected string
-		}{
-			{"/testDB/testDoc1", "/testDB"},
-			{"/testDB/testDoc1/testColl1", "/testDB/testDoc1"},
-			{"/testDB", ""},
-			{"", ""},
-			{"/", ""},
-			{"/testDB/", ""},
-		}
-
-		for _, tt := range tests {
-			result := getParentPath(tt.path)
-			if result != tt.expected {
-				t.Errorf("getParentPath(%q) = %q, want %q", tt.path, result, tt.expected)
+		t.Run("document path returns database", func(t *testing.T) {
+			result := getParentPath("/testDB/testDoc1")
+			expected := "/testDB"
+			if result != expected {
+				t.Errorf("getParentPath(%q) = %q, want %q", "/testDB/testDoc1", result, expected)
 			}
-		}
-	})
+		})
 
+		t.Run("nested collection path returns parent document", func(t *testing.T) {
+			result := getParentPath("/testDB/testDoc1/testColl1")
+			expected := "/testDB/testDoc1"
+			if result != expected {
+				t.Errorf("getParentPath(%q) = %q, want %q", "/testDB/testDoc1/testColl1", result, expected)
+			}
+		})
+
+		t.Run("database path returns empty string", func(t *testing.T) {
+			result := getParentPath("/testDB")
+			expected := ""
+			if result != expected {
+				t.Errorf("getParentPath(%q) = %q, want %q", "/testDB", result, expected)
+			}
+		})
+
+		t.Run("empty string returns empty string", func(t *testing.T) {
+			result := getParentPath("")
+			expected := ""
+			if result != expected {
+				t.Errorf("getParentPath(%q) = %q, want %q", "", result, expected)
+			}
+		})
+
+		t.Run("root path returns empty string", func(t *testing.T) {
+			result := getParentPath("/")
+			expected := ""
+			if result != expected {
+				t.Errorf("getParentPath(%q) = %q, want %q", "/", result, expected)
+			}
+		})
+
+		t.Run("path with trailing slash returns empty string", func(t *testing.T) {
+			result := getParentPath("/testDB/")
+			expected := ""
+			if result != expected {
+				t.Errorf("getParentPath(%q) = %q, want %q", "/testDB/", result, expected)
+			}
+		})
+	})
 	t.Run("EventID Concurrency", func(t *testing.T) {
 		sh := newSubscriptionHandler()
 		numGoroutines := 100

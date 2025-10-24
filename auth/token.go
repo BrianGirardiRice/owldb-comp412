@@ -85,19 +85,16 @@ func (s *tokenStorage) Delete(token string) (bool, error) {
 	return true, nil
 }
 
-// generateToken creates a cryptographically secure, URL-safe base64 token.
+// generateToken creates a random token.
 //
-// The generated token length depends on the provided byte count `n` (default 32).
+// The generated token length is 32.
 // Returns the encoded token string or an error if randomness could not be generated.
-func generateToken(n int) (string, error) {
-	if n <= 0 {
-		n = 32
-	}
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
+func generateToken() (string, error) {
+	bytes := make([]byte, 32)
+	if _, err := rand.Read(bytes); err != nil {
 		return "", err
 	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
+	return base64.RawURLEncoding.EncodeToString(bytes), nil
 }
 
 // GC runs a garbage collection on the token storage, and deletes
