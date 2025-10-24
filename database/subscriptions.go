@@ -38,11 +38,11 @@ type intervalSubscriptionInfo struct {
 
 // subscriptionHandler manages all SSE subscriptions for documents and collections.
 type subscriptionHandler struct {
-	docSubscribers        map[string][]subscriptionInfo // Maps document path to list of subscribers
-	collectionSubscribers map[string][]subscriptionInfo // Maps collection path to list of subscribers
+	docSubscribers        map[string][]subscriptionInfo         // Maps document path to list of subscribers
+	collectionSubscribers map[string][]subscriptionInfo         // Maps collection path to list of subscribers
 	intervalSubscribers   map[string][]intervalSubscriptionInfo // Maps collection path to list of interval subscribers
-	subscribersMtx        sync.Mutex                    // Protects both subscriber maps from concurrency issues
-	eventCounter          atomic.Uint64                 // Monotonically increasing counter for unique event IDs
+	subscribersMtx        sync.Mutex                            // Protects both subscriber maps from concurrency issues
+	eventCounter          atomic.Uint64                         // Monotonically increasing counter for unique event IDs
 }
 
 // newSubscriptionHandler creates a new subscription manager.
@@ -50,7 +50,7 @@ func newSubscriptionHandler() *subscriptionHandler {
 	return &subscriptionHandler{
 		docSubscribers:        make(map[string][]subscriptionInfo),
 		collectionSubscribers: make(map[string][]subscriptionInfo),
-		intervalSubscribers: make(map[string][]intervalSubscriptionInfo),
+		intervalSubscribers:   make(map[string][]intervalSubscriptionInfo),
 	}
 }
 
@@ -149,7 +149,7 @@ func isInInterval(docName string, start string, end string) bool {
 //
 // For collections, if the collection is empty, no initial update event is sent.
 // The connection simply waits for document creation/modification/deletion events.
-func (sh *subscriptionHandler) subscribeHandler(w http.ResponseWriter, r *http.Request, resource interface{}, subscriptionPath string, isDocument bool, isCollection bool, doc *Document, coll *Collection) {	
+func (sh *subscriptionHandler) subscribeHandler(w http.ResponseWriter, r *http.Request, resource interface{}, subscriptionPath string, isDocument bool, isCollection bool, doc *Document, coll *Collection) {
 	slog.Info("SSE subscription request received", "path", subscriptionPath)
 
 	// Ensure that the ResponseWriter supports flushing (required for SSE).
@@ -157,7 +157,10 @@ func (sh *subscriptionHandler) subscribeHandler(w http.ResponseWriter, r *http.R
 	if !ok {
 		slog.Error("ResponseWriter does not support flushing")
 		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte("\"Streaming unsupported\""))
+		_, err := w.Write([]byte("\"Streaming unsupported\""))
+		if err != nil {
+			slog.Error("Failed to write error response", "error", err)
+		}
 		return
 	}
 
@@ -170,7 +173,10 @@ func (sh *subscriptionHandler) subscribeHandler(w http.ResponseWriter, r *http.R
 	if !isDocument && !isCollection {
 		slog.Error("Invalid resource type for subscription", "path", subscriptionPath, "type", fmt.Sprintf("%T", resource))
 		w.WriteHeader(http.StatusBadRequest)
-		w.Write([]byte("\"Invalid resource type\""))
+		_, err := w.Write([]byte("\"Invalid resource type\""))
+		if err != nil {
+			slog.Error("Failed to write error response", "error", err)
+		}
 		return
 	}
 
@@ -195,7 +201,10 @@ func (sh *subscriptionHandler) subscribeHandler(w http.ResponseWriter, r *http.R
 		if err != nil {
 			slog.Error("Failed to marshal initial document", "path", subscriptionPath, "error", err)
 			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte("\"Failed to marshal document\""))
+			_, err := w.Write([]byte("\"Failed to marshal document\""))
+			if err != nil {
+				slog.Error("Failed to write error response", "error", err)
+			}
 			return
 		}
 		initialData = string(docJSON)
@@ -214,14 +223,17 @@ func (sh *subscriptionHandler) subscribeHandler(w http.ResponseWriter, r *http.R
 				intervalEnd = intervalParts[1]
 			}
 		}
-		
+
 		// For collections, only send initial state if there are documents.
 		allDocsJson := make([]json.RawMessage, 0)
 		docs, err := coll.queryCollection(intervalStart, intervalEnd)
 		if err != nil {
 			slog.Error("Failed to list initial collection", "path", subscriptionPath, "error", err)
 			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte("\"Failed to list collection\""))
+			_, err := w.Write([]byte("\"Failed to list collection\""))
+			if err != nil {
+				slog.Error("Failed to write error response", "error", err)
+			}
 			return
 		}
 
@@ -239,7 +251,10 @@ func (sh *subscriptionHandler) subscribeHandler(w http.ResponseWriter, r *http.R
 			if err != nil {
 				slog.Error("Failed to marshal collection", "path", subscriptionPath, "error", err)
 				w.WriteHeader(http.StatusInternalServerError)
-				w.Write([]byte("\"Failed to marshal collection\""))
+				_, err := w.Write([]byte("\"Failed to marshal collection\""))
+				if err != nil {
+					slog.Error("Failed to write error response", "error", err)
+				}
 				return
 			}
 			initialData = string(encoded)
@@ -390,14 +405,14 @@ func (sh *subscriptionHandler) broadcastUpdate(docPath string, doc *Document, pa
 		intervalSubCount := len(sh.intervalSubscribers[collectionPath])
 		intervalSent := 0
 
-		slog.Debug("Checking interval subscribers", "collectionPath", collectionPath, 
+		slog.Debug("Checking interval subscribers", "collectionPath", collectionPath,
 			"docName", docName, "totalIntervalSubs", intervalSubCount)
 
 		for _, sub := range sh.intervalSubscribers[collectionPath] {
-			slog.Debug("Checking interval sub", "docName", docName, 
+			slog.Debug("Checking interval sub", "docName", docName,
 				"interval", fmt.Sprintf("[%s,%s]", sub.start, sub.end),
 				"instanceMatch", sub.instance == parentCollection)
-			
+
 			if sub.instance != parentCollection {
 				continue
 			}
@@ -414,7 +429,7 @@ func (sh *subscriptionHandler) broadcastUpdate(docPath string, doc *Document, pa
 			}
 		}
 
-		slog.Debug("Sent to interval subscribers", "collectionPath", collectionPath, 
+		slog.Debug("Sent to interval subscribers", "collectionPath", collectionPath,
 			"totalIntervalSubs", intervalSubCount, "sent", intervalSent)
 	}
 
@@ -482,20 +497,20 @@ func (sh *subscriptionHandler) broadcastDelete(docPath string, parentCollection 
 			"totalSubs", len(sh.collectionSubscribers[collectionPath]), "sent", sentCount)
 
 		// Send to interval subscribers if document name is in their range
-			docName := getDocumentName(docPath)
-			for _, sub := range sh.intervalSubscribers[collectionPath] {
-				if sub.instance != parentCollection {
-					continue
-				}
-				if isInInterval(docName, sub.start, sub.end) {
-					select {
-					case sub.ch <- ev:
-						slog.Debug("Sent delete to interval subscriber", "docName", docName, "interval", fmt.Sprintf("[%s,%s]", sub.start, sub.end))
-					default:
-						slog.Warn("Interval subscriber channel full, dropping event", "eventType", ev.eventType, "eventID", ev.id)
-					}
+		docName := getDocumentName(docPath)
+		for _, sub := range sh.intervalSubscribers[collectionPath] {
+			if sub.instance != parentCollection {
+				continue
+			}
+			if isInInterval(docName, sub.start, sub.end) {
+				select {
+				case sub.ch <- ev:
+					slog.Debug("Sent delete to interval subscriber", "docName", docName, "interval", fmt.Sprintf("[%s,%s]", sub.start, sub.end))
+				default:
+					slog.Warn("Interval subscriber channel full, dropping event", "eventType", ev.eventType, "eventID", ev.id)
 				}
 			}
+		}
 	}
 
 	slog.Info("broadcastDelete completed", "docPath", docPath, "collectionPath", collectionPath, "eventID", ev.id)
